@@ -69,6 +69,33 @@ def short_name(name: str) -> str:
     return n.split("(", 1)[0]
 
 
+# Option-gated code, re-admitted when options are available (option-aware
+# Phase 1): file pattern -> options that make GCC run it.
+GATED_FILES = [
+    (re.compile(r"^graphite"), ["-O2", "-fgraphite-identity", "-floop-nest-optimize"]),
+    (re.compile(r"^(dwarf2|var-tracking)"), ["-g"]),
+    (re.compile(r"^omp-"), ["-fopenmp"]),
+    (re.compile(r"^(asan|sanopt)"), ["-fsanitize=address"]),
+    (re.compile(r"^ubsan"), ["-fsanitize=undefined"]),
+    (re.compile(r"^lto-(streamer|section|cgraph|opts)"), ["-flto"]),
+]
+# verify_* functions run with GCC's internal self-checks enabled.
+GATED_FN = [(re.compile(r"(^|[^a-z])verify"), ["-fchecking"])]
+# Never targets, even with options: printing/dumping for developers, and
+# diagnostics (our programs must be valid).
+SKIP_FN_ALWAYS = re.compile(r"(^|[^a-z])(debug|dump|print|pp_|error|warn|inform|pedwarn|diag)", re.I)
+
+
+def gated_options(rel: str, short: str = "") -> Optional[List[str]]:
+    for pat, opts in GATED_FILES:
+        if pat.search(rel):
+            return opts
+    for pat, opts in GATED_FN:
+        if short and pat.search(short):
+            return opts
+    return None
+
+
 def area_kind(rel: str) -> Optional[str]:
     if SKIP_FILE.search(rel):
         return None
@@ -220,12 +247,18 @@ MAX_REGION_TEXT = 60      # lines of the uncovered region shown (the chain is al
 MAX_ENTRY_BODY = 120      # entry targets: whole body if at most this many lines
 
 
-def extract_targets(cov: Dict[str, dict], min_uncovered: int = 3) -> List[dict]:
+def extract_targets(cov: Dict[str, dict], min_uncovered: int = 3, include_gated: bool = False) -> List[dict]:
+    """Coverage-gap targets. With include_gated, code that only runs under
+    particular options is returned too, as kind "gated" with the options that
+    unlock it in "required_options"."""
     targets: List[dict] = []
     names = [n for d in cov.values() for _, _, n, _ in d["fns"]]
     dm = demangle(names)
     for rel, d in cov.items():
         kind = area_kind(rel)
+        file_gate = gated_options(rel) if include_gated else None
+        if file_gate is not None:
+            kind = "gated"
         if kind is None or not os.path.exists(SRC + rel):
             continue
         lines = open(SRC + rel, errors="replace").read().splitlines()
@@ -233,15 +266,28 @@ def extract_targets(cov: Dict[str, dict], min_uncovered: int = 3) -> List[dict]:
         for start, end, mangled, hits in d["fns"]:
             name = dm.get(mangled, mangled)
             short = short_name(name)
-            if SKIP_FN.search(short) or end <= start:
+            if end <= start:
+                continue
+            required = file_gate
+            fn_kind = kind
+            if include_gated and kind != "gated" and not SKIP_FN_ALWAYS.search(short):
+                fn_gate = gated_options(rel, short) if any(p.search(short) for p, _ in GATED_FN) else None
+                if fn_gate is not None:
+                    required, fn_kind = fn_gate, "gated"
+            if fn_kind == "gated":
+                if SKIP_FN_ALWAYS.search(short):
+                    continue
+            elif SKIP_FN.search(short):
                 continue
             body_da = {ln: h for ln, h in da.items() if start <= ln <= end}
             if not body_da:
                 continue
-            base = {"kind": kind, "file": rel, "function": name, "function_lines": [start, end],
+            base = {"kind": fn_kind, "file": rel, "function": name, "function_lines": [start, end],
                     "entry_line": min(body_da),     # first executable line: "was it entered?"
                     "related_test_dirs": related_dirs(rel), "reachable": True,
                     "comment": _leading_comment(lines, start)}
+            if required:
+                base["required_options"] = required
             if hits == 0:
                 unc = sum(1 for h in body_da.values() if h == 0)
                 if unc < min_uncovered:
@@ -274,14 +320,35 @@ def extract_targets(cov: Dict[str, dict], min_uncovered: int = 3) -> List[dict]:
     return targets
 
 
-def select(targets: List[dict], per_kind: int, per_file: int = 6, per_function: int = 1) -> List[dict]:
+def select(targets: List[dict], per_kind: int, per_file: int = 6, per_function: int = 1,
+           kinds: Sequence[str] = ("optimiser", "cxx_frontend")) -> List[dict]:
     """Largest gaps first, half entry / half partial per kind, spread over
     files and functions (entry targets would otherwise crowd out partial
     ones simply by being larger)."""
     out = []
-    for kind in ("optimiser", "cxx_frontend"):
+    for kind in kinds:
         fcount: Dict[str, int] = {}
         gcount: Dict[str, int] = {}
+        if kind == "gated":
+            # balance across the unlocking options, not by size: otherwise the
+            # huge OpenMP / debug-info files crowd out graphite, LTO, sanitizers
+            groups: Dict[str, List[dict]] = {}
+            for t in targets:
+                if t["kind"] == "gated":
+                    groups.setdefault(" ".join(t["required_options"]), []).append(t)
+            quota = max(1, per_kind // max(1, len(groups)))
+            for g in groups.values():
+                taken = 0
+                for t in sorted(g, key=lambda t: (t["target_type"] != "partial", -t["uncovered_lines"])):
+                    if fcount.get(t["file"], 0) >= per_file or gcount.get(t["function"], 0) >= per_function:
+                        continue
+                    fcount[t["file"]] = fcount.get(t["file"], 0) + 1
+                    gcount[t["function"]] = gcount.get(t["function"], 0) + 1
+                    out.append(t)
+                    taken += 1
+                    if taken >= quota:
+                        break
+            continue
         for typ, quota in (("partial", per_kind - per_kind // 2), ("entry", per_kind // 2)):
             taken = 0
             for t in sorted((t for t in targets if t["kind"] == kind and t["target_type"] == typ),
@@ -381,10 +448,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--per-kind", type=int, default=150)
     ap.add_argument("--per-file", type=int, default=6)
+    ap.add_argument("--kinds", nargs="+", default=["optimiser", "cxx_frontend"],
+                    help="target kinds to select; 'gated' = option-gated code (needs option-aware hints)")
     a = ap.parse_args(argv)
     cov = parse_lcov(a.info)
-    allt = extract_targets(cov)
-    sel = select(allt, a.per_kind, a.per_file)
+    allt = extract_targets(cov, include_gated="gated" in a.kinds)
+    sel = select(allt, a.per_kind, a.per_file, kinds=a.kinds)
     with open(a.out, "w") as f:
         for t in sel:
             f.write(json.dumps(t) + "\n")

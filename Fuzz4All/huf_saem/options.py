@@ -100,7 +100,7 @@ _F_DENY = re.compile(
     r"live-patching|instrument-functions|split-stack|"
     r"concepts-ts|contracts|coroutines-ts|gnu-tm)"
 )
-_F_FORM = re.compile(r"^-f[a-z0-9][a-z0-9_+.,=-]*$")
+_F_FORM = re.compile(r"^-f[a-zA-Z0-9][a-zA-Z0-9_+.,=-]*$")   # incl. -fPIC / -fPIE
 _G_ALLOW = re.compile(r"^-g([0-3]|dwarf(-[2-5])?|column-info|no-column-info|"
                       r"statement-frontiers|variable-location-views|inline-points|"
                       r"strict-dwarf|no-strict-dwarf|record-gcc-switches|no-record-gcc-switches)?$")
@@ -113,7 +113,31 @@ _SANITIZE = re.compile(r"^-fsanitize=(undefined|address|signed-integer-overflow|
                        r"unreachable|integer-divide-by-zero))*$")
 
 
+# --param NAME=VALUE tunes one pass's limits (inlining, unrolling, IPA-CP...).
+# The garbage-collector params only make compilation slow or memory-hungry.
+_PARAM = re.compile(r"^--param=([a-z0-9-]+)=(-?\d+|[a-z0-9_-]+)$")
+_PARAM_DENY = re.compile(r"^(ggc-|hash-table-verification|max-.*-memory|lazy-modules|"
+                         r"profile-func-internal-id|asan-instrumentation-with-call-threshold$)")
+
+
+def normalize(tokens: Sequence[str]) -> List[str]:
+    """Join two-token forms GCC accepts (`--param name=v`) into one token."""
+    out, i = [], 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t == "--param" and i + 1 < len(tokens):
+            out.append(f"--param={tokens[i + 1]}")
+            i += 2
+            continue
+        out.append(t)
+        i += 1
+    return out
+
+
 def is_allowed(opt: str) -> bool:
+    if opt.startswith("--param"):
+        m = _PARAM.match(opt)
+        return bool(m) and not _PARAM_DENY.match(m.group(1))
     if _LEVEL.match(opt) or _D_ALLOW.match(opt) or _G_ALLOW.match(opt) or _M_ALLOW.match(opt):
         return True
     if opt.startswith("-fsanitize"):
@@ -124,7 +148,7 @@ def is_allowed(opt: str) -> bool:
 def sanitize(opts: Sequence[str]) -> Tuple[List[str], List[str]]:
     """(kept, dropped): allowlisted options, de-duplicated, order kept."""
     kept, dropped, seen = [], [], set()
-    for o in opts:
+    for o in normalize(list(opts)):
         if o in seen:
             continue
         seen.add(o)

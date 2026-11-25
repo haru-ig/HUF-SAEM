@@ -166,3 +166,76 @@ def test_oracle_applies_options(tmp_path):
     # (same control as tests/test_oracle_controls.py: 0 at -O0, 1 once optimised)
     cp = '#include <cstdio>\nint main(){ int x = 42; printf("constant_p=%d\\n", __builtin_constant_p(x * 2)); }\n'
     assert check("cp", ["-fno-inline"], cp).kind == "wrong_code"
+
+
+# -- step 2: --param, option-aware hints ------------------------------------------
+
+
+def test_param_options():
+    assert o.sanitize(["--param", "early-inlining-insns=0", "-O3"])[0] == ["--param=early-inlining-insns=0", "-O3"]
+    assert o.is_allowed("--param=max-unroll-times=8")
+    assert not o.is_allowed("--param=ggc-min-heapsize=0")
+    assert not o.is_allowed("--param=bad name")
+    assert o.is_allowed("-fPIC") and o.is_allowed("-fPIE")
+
+
+class _FakeClient:
+    """Stands in for the OpenAI client: replays canned answers."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.prompts = []
+        self.chat = self
+        self.completions = self
+
+    def create(self, model, messages, max_tokens, temperature):
+        self.prompts.append(messages[-1]["content"])
+
+        class R:
+            pass
+        r = R()
+        r.choices = [R()]
+        r.choices[0].message = R()
+        r.choices[0].message.content = self.answers.pop(0)
+        return r
+
+
+def test_option_aware_hint_validates_with_options(monkeypatch):
+    from Fuzz4All.huf_saem import phase1_target_hints as th
+    seen = []
+
+    def fake_check(target, source):
+        seen.append(o.parse_options(source))
+        return ("-ffast-math" in o.parse_options(source), "", [])
+
+    ans = json.dumps({"triggerable": True, "options": ["-O2", "-ffast-math", "-fdump-tree-all"],
+                      "why": "w", "hint": "h", "example": "double f(double x){return x*0.0;}"})
+    target = {"id": "matchpd:1", "kind": "matchpd", "match_pd_lines": [1, 3], "rule": "(simplify ...)",
+              "comment": "", "for_headers": []}
+    g = th.HintGenerator(client=_FakeClient([ans]), option_aware=True)
+    monkeypatch.setattr(g, "_check", fake_check)
+    h = g.hint_for(target, retries=0)
+    assert h["validated"] and h["options"] == ["-O2", "-ffast-math"] and h["options_dropped"] == ["-fdump-tree-all"]
+    assert seen == [["-O2", "-ffast-math"]]
+    p = g.client.prompts[0]
+    assert '"options"' in p and "-ffp-contract=fast" in p and "(no special -m flags)" not in p
+
+    plain = th.HintGenerator(client=_FakeClient([ans]))
+    assert '"options"' not in plain._user_prompt(target), "default mode keeps the original prompt"
+
+
+def test_gated_targets_extracted_with_required_options(tmp_path, monkeypatch):
+    from Fuzz4All.huf_saem import phase1_function_targets as ft
+    src = "static int\nlower_omp_thing (int a)\n{\n  int r = a;\n  r += 1;\n  r += 2;\n  return r;\n}\n"
+    (tmp_path / "omp-low.cc").write_text(src)
+    (tmp_path / "tree-ssa-x.cc").write_text("static int\nverify_thing (int a)\n{\n  int r = a;\n  r += 1;\n  r += 2;\n  return r;\n}\n")
+    monkeypatch.setattr(ft, "SRC", str(tmp_path) + "/")
+    monkeypatch.setattr(ft, "demangle", lambda names: {n: n for n in names})   # names below are already demangled
+    names = {"omp-low.cc": "lower_omp_thing(int)", "tree-ssa-x.cc": "verify_thing(int)"}
+    cov = {f: {"lines": {4: 0, 5: 0, 6: 0, 7: 0}, "fns": [(2, 8, names[f], 0)]} for f in names}
+    assert ft.extract_targets(cov) == [], "without gating both are skipped"
+    ts = {t["file"]: t for t in ft.extract_targets(cov, include_gated=True)}
+    assert ts["omp-low.cc"]["kind"] == "gated" and ts["omp-low.cc"]["required_options"] == ["-fopenmp"]
+    assert ts["tree-ssa-x.cc"]["required_options"] == ["-fchecking"]
+    sel = ft.select(list(ts.values()), per_kind=10, kinds=["gated"])
+    assert len(sel) == 2

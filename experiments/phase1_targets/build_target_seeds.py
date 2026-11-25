@@ -79,7 +79,9 @@ def check(code: str, target: dict):
             # measured, not executed -- judge it on the target check alone.
             return ("ok", "not run (host lacks CPU features)") if target_hit(code, target) else ("no_fire", "")
         try:
-            r = subprocess.run([exe], input=DEFAULT_STDIN, capture_output=True, timeout=5, cwd=d)
+            # sanitizer seeds: leak reports would turn a clean run into rc != 0
+            env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", OMP_NUM_THREADS="2")
+            r = subprocess.run([exe], input=DEFAULT_STDIN, capture_output=True, timeout=5, cwd=d, env=env)
         except subprocess.TimeoutExpired:
             return "timeout", ""
         if r.returncode != 0 or not r.stdout.strip():
@@ -120,6 +122,11 @@ def main():
                 resp = ollama.chat(model=a.model, messages=[{"role": "user", "content": prompt}],
                                    options={"temperature": 0.4, "seed": 1000 * i + k, "num_predict": 2048})
                 code = extract_code(resp["message"]["content"])
+                if h.get("options"):
+                    # option-aware hint: the seed is compiled with the options
+                    # its example was validated with
+                    from Fuzz4All.huf_saem.options import set_options
+                    code = set_options(code, h["options"])
             except Exception as e:
                 status, detail = "llm_error", repr(e)[:200]
                 continue

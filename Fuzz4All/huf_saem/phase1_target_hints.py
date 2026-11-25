@@ -88,7 +88,19 @@ needed) that makes GCC execute this code at -O2; use function parameters for val
 they are not constant-folded away>"
 }}"""
 
-AREAS = {"optimiser": "middle-end / back-end optimiser", "cxx_frontend": "C++ front end"}
+AREAS = {"optimiser": "middle-end / back-end optimiser", "cxx_frontend": "C++ front end",
+         "gated": "option-gated subsystem"}
+
+# Option-aware mode: the model may also name GCC options (allowlisted by
+# Fuzz4All/huf_saem/options.py); the example is validated WITH them.
+OPTION_NOTE = """\
+You may also choose GCC command-line options if they are needed for GCC to execute this \
+code, e.g. -O3, -Os, -O1, -ffast-math, -fno-signed-zeros, -ffinite-math-only, -funroll-loops, \
+-ffp-contract=fast (lets GCC form fused multiply-adds, with -mfma), -fipa-pta, -fno-inline, \
+-ftree-loop-distribution, -fgraphite-identity, -floop-nest-optimize, \
+-fchecking, -g, -fopenmp, -flto, -fsanitize=undefined, -fPIC, -march=x86-64-v3, -mavx2, -mfma, \
+--param=NAME=VALUE. Use the fewest options needed; use [] if none are needed.
+"""
 
 RETRY = """\
 Your example did not work: {problem}
@@ -140,8 +152,10 @@ def _parse_json(text: str) -> Optional[dict]:
 
 
 class HintGenerator:
-    def __init__(self, model: str = "gpt-4o", max_tokens: int = 1200, client=None) -> None:
+    def __init__(self, model: str = "gpt-4o", max_tokens: int = 1200, client=None,
+                 option_aware: bool = False) -> None:
         self.model = model
+        self.option_aware = option_aware
         self.max_tokens = max_tokens
         if client is None:
             import openai
@@ -153,15 +167,32 @@ class HintGenerator:
                                                 max_tokens=self.max_tokens, temperature=0.2)
         return r.choices[0].message.content or ""
 
+    def _user_prompt(self, target: dict) -> str:
+        p = self._base_prompt(target)
+        if not self.option_aware:
+            return p
+        p = p.replace("compiled with g++ -O2 on x86-64 (no special -m flags) can make this rule fire",
+                      "compiled with g++ on x86-64 can make this rule fire (with options you choose)")
+        p = p.replace("with g++ -O2 on x86-64 (no extra options) can make GCC execute",
+                      "with g++ on x86-64 can make GCC execute")
+        p = p.replace("Answer with ONLY a JSON object:\n{\n  \"triggerable\": true or false,\n",
+                      OPTION_NOTE + "\nAnswer with ONLY a JSON object:\n{\n  \"triggerable\": true or false,\n"
+                      '  "options": ["<GCC option>", ...],\n')
+        p = p.replace("triggers the rule at -O2;", "triggers the rule with those options;")
+        p = p.replace("makes GCC execute this code at -O2;", "makes GCC execute this code with those options;")
+        return p
+
     @staticmethod
-    def _user_prompt(target: dict) -> str:
+    def _base_prompt(target: dict) -> str:
         if target.get("kind", "matchpd") == "matchpd":
             return PROMPT.format(comment=target.get("comment", ""),
                                  for_headers="\n".join(target.get("for_headers", [])), rule=target["rule"])
         partial = target["target_type"] == "partial"
         return FUNCTION_PROMPT.format(
             area=AREAS[target["kind"]], file=target["file"], function=target["function"],
-            situation=("This function runs when GCC compiles our C++ test programs, but the region "
+            situation=((f"This code only runs when GCC is invoked with options such as "
+                        f"{' '.join(target['required_options'])}. ") if target.get("required_options") else "") + (
+                       "This function runs when GCC compiles our C++ test programs, but the region "
                        "below never executes. The conditions on the path from the function start "
                        "to it are listed first; all of them must hold." if partial else
                        "This function is never called when GCC compiles our C++ test programs."),
@@ -201,15 +232,24 @@ class HintGenerator:
                 continue
             out.update(triggerable=bool(ans.get("triggerable")), why=ans.get("why", ""),
                        hint=ans.get("hint", ""), example=ans.get("example", ""))
+            dropped = []
+            if self.option_aware:
+                from Fuzz4All.huf_saem.options import sanitize, set_options
+                raw = ans.get("options") or []
+                opts, dropped = sanitize(raw if isinstance(raw, list) else str(raw).split())
+                out.update(options=opts, options_dropped=dropped)
             if not out["triggerable"] or not out["example"]:
                 return out
-            fired, err, applied = self._check(target, out["example"])
+            source = set_options(out["example"], out["options"]) if self.option_aware else out["example"]
+            fired, err, applied = self._check(target, source)
             if isinstance(applied, str):
                 out.update(validated=fired, compile_error=err[:400], progress=applied)
             else:
                 out.update(validated=fired, compile_error=err[:400], applied_lines=applied[:50])
             if fired:
                 return out
+            if dropped:
+                err = (f"(options {dropped} are not allowed and were ignored) " + err).strip()
             if err:
                 problem = f"it does not compile:\n{err}"
             elif target.get("kind", "matchpd") == "matchpd":
@@ -262,10 +302,20 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("-j", "--jobs", type=int, default=4)
     ap.add_argument("--retries", type=int, default=1)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--option-aware", action="store_true",
+                    help="let the model choose GCC options; validate the example with them")
+    ap.add_argument("--only-failed", default=None,
+                    help="hints file of an earlier run: only redo targets it did not validate")
     a = ap.parse_args(argv)
     with open(a.targets) as f:
         targets = [json.loads(l) for l in f if l.strip()]
-    counts = generate_hints(targets, a.out, HintGenerator(model=a.model), a.jobs, a.retries, a.limit)
+    if a.only_failed:
+        with open(a.only_failed) as f:
+            ok = {h["id"] for h in (json.loads(l) for l in f if l.strip()) if h.get("validated")}
+        targets = [t for t in targets if t["id"] not in ok]
+        print(f"{len(targets)} targets not validated by {a.only_failed}", flush=True)
+    counts = generate_hints(targets, a.out, HintGenerator(model=a.model, option_aware=a.option_aware),
+                            a.jobs, a.retries, a.limit)
     print(json.dumps(counts))
 
 
