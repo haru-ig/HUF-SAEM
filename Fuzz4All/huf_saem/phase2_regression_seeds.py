@@ -33,7 +33,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from Fuzz4All.huf_saem.options import parse_options, sanitize, set_options, strip_options
+from Fuzz4All.huf_saem.options import (
+    level_of,
+    parse_options,
+    runs_on_host,
+    sanitize,
+    set_options,
+    strip_options,
+    without_level,
+)
 
 OPERATORS: Dict[str, str] = {
     "retype": (
@@ -320,6 +328,9 @@ class RegressionSeedEngine:
         on_reject: Optional[Callable[[str, Meta], None]] = None,
         targets: Optional[List[Target]] = None,
         p_targeted: float = 0.0,
+        option_pool: Optional[Sequence[Tuple[str, float]]] = None,
+        p_options: float = 0.0,
+        max_options: int = 6,
     ) -> None:
         if not seeds:
             raise ValueError("phase2 regression_seeds: no seeds loaded (check seed_manifest / seed_dir)")
@@ -347,6 +358,10 @@ class RegressionSeedEngine:
         self.on_reject = on_reject
         self._seen_hashes: set = set()
         self.targets: Dict[str, Target] = {t.id: t for t in (targets or [])}
+        # Option mutation: same program, different compiler options.
+        self.option_pool = [(o, w) for o, w in (option_pool or []) if w > 0]
+        self.p_options = p_options if self.option_pool else 0.0
+        self.max_options = max_options
         self.p_targeted = p_targeted if self.targets else 0.0
         self._calls = 0
         # Does generate_fn take a per-call sampling seed? (tests pass 2-arg stubs)
@@ -358,7 +373,8 @@ class RegressionSeedEngine:
 
         self.counts: Dict[str, int] = {"seed": 0, "mutant": 0, "near_copy": 0, "no_main": 0,
                                        "duplicate": 0, "retry_calls": 0,
-                                       "targeted_batches": 0, "target_hits": 0, "target_checks": 0}
+                                       "targeted_batches": 0, "target_hits": 0, "target_checks": 0,
+                                       "option_batches": 0, "option_mutants": 0}
         self._next_mutant_id = 0
 
     # -- scheduling ---------------------------------------------------------
@@ -500,9 +516,76 @@ class RegressionSeedEngine:
             t.hits += 1
             self.counts["target_hits"] += 1
 
+    _LEVELS = ("-O1", "-O2", "-O3", "-Os", "-Og")
+
+    def _mutate_options(self, opts: Sequence[str]) -> Optional[Tuple[List[str], str]]:
+        """One option-mutation step: change the -O level, drop an option, or
+        add one from the pool. Returns (new options, description) or None."""
+        cur = list(opts)
+        level = level_of(cur) or "-O2"
+        names = [o for o, _ in self.option_pool]
+        weights = [w for _, w in self.option_pool]
+        for _ in range(12):
+            r = self.rng.random()
+            rest = without_level(cur)
+            if r < 0.25:
+                new_level = self.rng.choice([lv for lv in self._LEVELS if lv != level])
+                new, what = rest + [new_level], f"{level}->{new_level}"
+            elif r < 0.45 and rest:
+                gone = self.rng.choice(rest)
+                new, what = [o for o in cur if o != gone], f"-{gone}"
+            else:
+                add = self.rng.choices(names, weights=weights, k=1)[0]
+                if add in cur:
+                    continue
+                if level_of([add]):
+                    new, what = rest + [add], f"{level}->{add}"
+                else:
+                    new, what = cur + [add], f"+{add}"
+            new, _ = sanitize(new)
+            if new == ["-O2"]:
+                new = []                      # identical to having no options
+            if new == list(opts) or len(new) > self.max_options:
+                continue
+            if not runs_on_host(new):
+                continue                      # keep outputs comparable on this host
+            return new, what
+        return None
+
+    def _options_batch(self) -> List[Tuple[str, Meta]]:
+        parent = self._pick_parent()
+        self.counts["option_batches"] += 1
+        opts = parse_options(parent.code)
+        body = strip_options(parent.code)
+        out: List[Tuple[str, Meta]] = []
+        seen = set()
+        for _ in range(self.batch_size):
+            m = self._mutate_options(opts)
+            if m is None:
+                continue
+            new, what = m
+            if tuple(new) in seen:
+                continue
+            seen.add(tuple(new))
+            code = set_options(body, new)
+            if self.dedupe:
+                h = hashlib.sha1((_normalise(code) + "\0" + " ".join(new)).encode()).hexdigest()
+                if h in self._seen_hashes:
+                    self.counts["duplicate"] += 1
+                    continue
+                self._seen_hashes.add(h)
+            self.counts["mutant"] += 1
+            self.counts["option_mutants"] += 1
+            out.append((code, {"origin": "mutant", "op": "options", "parent": parent.id,
+                               "root_seed": parent.root_seed, "partner": None, "retry": False,
+                               "options_change": what, "options": new}))
+        return out
+
     def _mutate_batch(self) -> List[Tuple[str, Meta]]:
         if self.p_targeted > 0 and self.rng.random() < self.p_targeted:
             return self._targeted_batch()
+        if self.p_options > 0 and self.rng.random() < self.p_options:
+            return self._options_batch()
         op = self._pick_op()
         parent = self._pick_parent()
         partner = None

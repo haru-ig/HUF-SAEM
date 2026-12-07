@@ -239,3 +239,49 @@ def test_gated_targets_extracted_with_required_options(tmp_path, monkeypatch):
     assert ts["tree-ssa-x.cc"]["required_options"] == ["-fchecking"]
     sel = ft.select(list(ts.values()), per_kind=10, kinds=["gated"])
     assert len(sel) == 2
+
+
+# -- step 3: option mutation -------------------------------------------------------
+
+
+def test_option_mutation_changes_options_not_program(monkeypatch):
+    import Fuzz4All.huf_saem.phase2_regression_seeds as p2
+    monkeypatch.setattr(p2, "runs_on_host", lambda opts: not any("avx512" in x for x in opts))
+    calls = []
+    seed = Seed("s", "opt/pr1.C", o.set_options(BODY, ["-O3", "-fno-inline"]), "run")
+    pool = [("-funroll-loops", 5.0), ("-mavx512f", 50.0), ("-O1", 2.0), ("-fipa-pta", 1.0)]
+    eng = RegressionSeedEngine([seed], lambda p, n: calls.append(p) or [], batch_size=5, mutate_ratio=1.0,
+                               option_pool=pool, p_options=1.0, dedupe=True, rng=random.Random(7))
+    eng.next_batch()
+    batch = eng.next_batch()
+    assert batch and not calls, "option mutation never calls the LLM"
+    opts_seen = set()
+    for code, meta in batch:
+        assert o.strip_options(code) == BODY, "program text unchanged"
+        new = o.parse_options(code)
+        assert new != ["-O3", "-fno-inline"] and meta["op"] == "options" and meta["options"] == new
+        assert not any("avx512" in x for x in new), "options the host cannot run are never chosen"
+        assert len(new) <= 6
+        opts_seen.add(tuple(new))
+    assert len(opts_seen) == len(batch), "no duplicate option sets in a batch"
+    assert eng.counts["option_mutants"] == len(batch)
+
+
+def test_option_mutation_off_by_default_and_no_rng_draw():
+    a = RegressionSeedEngine([Seed("s", "x/1.C", BODY, "run")], lambda p, n: [], rng=random.Random(1))
+    b = RegressionSeedEngine([Seed("s", "x/1.C", BODY, "run")], lambda p, n: [], rng=random.Random(1),
+                             p_options=0.5)               # no pool -> disabled
+    assert b.p_options == 0.0 and a.rng.random() == b.rng.random()
+
+
+def test_option_pool_built_by_coordinator(tmp_path):
+    from Fuzz4All.huf_saem.huf_saem_coordinator import HUFSAEMCoordinator
+    hints = tmp_path / "h.jsonl"
+    hints.write_text(json.dumps({"id": "x", "validated": True, "options": ["-ffast-math", "--param", "max-unroll-times=4"]})
+                     + "\n" + json.dumps({"id": "y", "validated": False, "options": ["-fwhatever-unvalidated"]}) + "\n")
+    seeds = [Seed("s", "x/1.C", o.set_options(BODY, ["-O3", "-DFOO=1", "-fno-tree-vrp"]), "run")]
+    c = HUFSAEMCoordinator.__new__(HUFSAEMCoordinator)
+    pool = dict(c._build_option_pool({"option_pool_hints": [str(hints)]}, seeds))
+    assert pool["-O3"] >= 2 and "-fno-tree-vrp" in pool and "-ffast-math" in pool
+    assert "--param=max-unroll-times=4" in pool
+    assert "-DFOO=1" not in pool and "-O2" not in pool and "-fwhatever-unvalidated" not in pool

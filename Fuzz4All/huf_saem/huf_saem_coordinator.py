@@ -295,6 +295,9 @@ class HUFSAEMCoordinator:
             on_reject=self._log_phase2_reject if self._p2_log_rejected else None,
             targets=self._p1_targets,
             p_targeted=self._p1_p_targeted,
+            option_pool=self._build_option_pool(cfg, seeds) if cfg.get("option_mutation_ratio") else None,
+            p_options=float(cfg.get("option_mutation_ratio", 0.0)),
+            max_options=int(cfg.get("max_options", 6)),
         )
         # Written lazily: fuzz.py refuses to start if the output folder already
         # exists, and this runs before that check.
@@ -311,6 +314,40 @@ class HUFSAEMCoordinator:
                     return None
 
             self._p2_engine.restore(prov, read)
+
+    # Options every option-mutation pool starts from: -O levels and the CPU
+    # features of the default x86-64 levels (filtered by what this host runs).
+    _BASE_OPTION_POOL = ["-O1", "-O3", "-Os", "-Og", "-funroll-loops", "-fno-inline", "-fipa-pta",
+                         "-ftree-loop-distribution", "-fno-tree-vectorize", "-march=x86-64-v2",
+                         "-march=x86-64-v3", "-mavx2", "-mfma", "-mbmi2", "-fchecking", "-g"]
+
+    def _build_option_pool(self, cfg: Dict, seeds) -> List[Any]:
+        """Weighted pool for option mutation: base options + options the seeds
+        carry + options that validated hints needed (each counted by how often
+        it occurs). Macros (-D/-U) are program-specific and excluded; options
+        whose binaries this host cannot run are excluded so the oracle can
+        still compare outputs."""
+        import json
+        from collections import Counter
+
+        from Fuzz4All.huf_saem.options import is_allowed, normalize, parse_options, runs_on_host
+
+        counts: Counter = Counter()
+        for o in self._BASE_OPTION_POOL + list(cfg.get("option_pool_extra", [])):
+            counts[o] += 1
+        for s in seeds:
+            counts.update(parse_options(s.code))
+        for path in cfg.get("option_pool_hints", []) or []:
+            if not os.path.exists(path):
+                raise ValueError(f"huf_saem.phase2.option_pool_hints: {path!r} does not exist")
+            with open(path) as f:
+                for line in f:
+                    h = json.loads(line)
+                    if h.get("validated"):
+                        counts.update(normalize(h.get("options") or []))
+        pool = [(o, float(n)) for o, n in counts.items()
+                if is_allowed(o) and not o.startswith(("-D", "-U")) and o != "-O2" and runs_on_host([o])]
+        return sorted(pool, key=lambda x: -x[1])
 
     def _init_phase2_bug_reports(self, cfg: Dict) -> None:
         from Fuzz4All.huf_saem.phase2_bug_ingester import BugIngester
