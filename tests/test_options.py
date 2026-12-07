@@ -285,3 +285,28 @@ def test_option_pool_built_by_coordinator(tmp_path):
     assert pool["-O3"] >= 2 and "-fno-tree-vrp" in pool and "-ffast-math" in pool
     assert "--param=max-unroll-times=4" in pool
     assert "-DFOO=1" not in pool and "-O2" not in pool and "-fwhatever-unvalidated" not in pool
+
+
+def test_effective_options_treats_O_as_O1():
+    assert o.canonical_level("-O") == "-O1" and o.canonical_level("-O3") == "-O3"
+    assert o.effective_options(["-O", "-fno-inline"]) == o.effective_options(["-fno-inline", "-O1"])
+    assert o.effective_options([]) == o.effective_options(["-O2"]) == ["-O2"]
+    assert o.effective_options(["-Os"]) != o.effective_options(["-Oz"])
+
+
+def test_option_mutation_never_swaps_O_and_O1(monkeypatch):
+    # Pool holds both spellings; every mutant must compile differently from
+    # its parent (a -O <-> -O1 swap is a no-op in GCC).
+    pool = [("-O", 50.0), ("-O1", 50.0), ("-fipa-pta", 1.0)]
+    for start in (["-O", "-fno-inline"], ["-O1", "-fno-inline"]):
+        seed = Seed("s", "opt/pr1.C", o.set_options(BODY, start), "run")
+        eng = RegressionSeedEngine([seed], lambda p, n: [], batch_size=5, mutate_ratio=1.0,
+                                   option_pool=pool, p_options=1.0, dedupe=True, rng=random.Random(3))
+        eng.next_batch()
+        made = 0
+        for _ in range(40):                   # None once dedupe exhausts the small pool
+            for code, meta in eng.next_batch() or []:
+                made += 1
+                new = o.parse_options(code)
+                assert o.effective_options(new) != o.effective_options(start), meta["options_change"]
+        assert made >= 5

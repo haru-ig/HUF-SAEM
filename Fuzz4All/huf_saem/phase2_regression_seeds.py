@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from Fuzz4All.huf_saem.options import (
+    canonical_level,
+    effective_options,
     level_of,
     parse_options,
     runs_on_host,
@@ -522,7 +524,7 @@ class RegressionSeedEngine:
         """One option-mutation step: change the -O level, drop an option, or
         add one from the pool. Returns (new options, description) or None."""
         cur = list(opts)
-        level = level_of(cur) or "-O2"
+        level = canonical_level(level_of(cur) or "-O2")
         names = [o for o, _ in self.option_pool]
         weights = [w for _, w in self.option_pool]
         for _ in range(12):
@@ -539,13 +541,15 @@ class RegressionSeedEngine:
                 if add in cur:
                     continue
                 if level_of([add]):
+                    if canonical_level(add) == level:
+                        continue              # e.g. -O on a program already at -O1
                     new, what = rest + [add], f"{level}->{add}"
                 else:
                     new, what = cur + [add], f"+{add}"
             new, _ = sanitize(new)
             if new == ["-O2"]:
                 new = []                      # identical to having no options
-            if new == list(opts) or len(new) > self.max_options:
+            if effective_options(new) == effective_options(opts) or len(new) > self.max_options:
                 continue
             if not runs_on_host(new):
                 continue                      # keep outputs comparable on this host
@@ -564,12 +568,13 @@ class RegressionSeedEngine:
             if m is None:
                 continue
             new, what = m
-            if tuple(new) in seen:
+            key = tuple(effective_options(new))
+            if key in seen:
                 continue
-            seen.add(tuple(new))
+            seen.add(key)
             code = set_options(body, new)
             if self.dedupe:
-                h = hashlib.sha1((_normalise(code) + "\0" + " ".join(new)).encode()).hexdigest()
+                h = hashlib.sha1((_normalise(code) + "\0" + " ".join(effective_options(new))).encode()).hexdigest()
                 if h in self._seen_hashes:
                     self.counts["duplicate"] += 1
                     continue

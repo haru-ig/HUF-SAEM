@@ -171,6 +171,17 @@ def without_level(opts: Sequence[str]) -> List[str]:
     return [o for o in opts if not _LEVEL.match(o)]
 
 
+def canonical_level(level: str) -> str:
+    """GCC treats -O as -O1; map spellings of the same level to one form."""
+    return "-O1" if level == "-O" else level
+
+
+def effective_options(opts: Sequence[str]) -> List[str]:
+    """opts with the -O level made explicit and canonical (no level = -O2),
+    so two option lists that compile identically compare equal."""
+    return without_level(opts) + [canonical_level(level_of(opts) or "-O2")]
+
+
 # Options that legitimately change floating-point results, so outputs at
 # different -O levels may differ without any compiler bug.
 _VALUE_CHANGING = re.compile(
