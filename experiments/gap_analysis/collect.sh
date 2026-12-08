@@ -2,7 +2,7 @@
 # Final (non-cumulative-curve) coverage of one corpus, kept on disk for line-level
 # analysis. Same instrumented GCC, flags and lcov filtering as
 # replay_coverage_curve.sh, but 6-way parallel and a single capture at the end.
-# Usage: collect.sh <corpus_dir> <label>   -> experiments/gap_analysis/cov_<label>_gcc.info
+# Usage: [COLLECT_IGNORE_OPTIONS=1] collect.sh <corpus_dir> <label>   -> experiments/gap_analysis/cov_<label>_gcc.info
 set -uo pipefail
 DIR="${1:?corpus}"; LABEL="${2:?label}"
 OUT=/home/ec2-user/HUF-SAEM/experiments/gap_analysis
@@ -14,7 +14,9 @@ echo "[$(ts)] reset counters"; ( cd "$BUILD" && find . -name '*.gcda' -delete )
 echo "[$(ts)] compiling $(ls "$DIR"/*.fuzz | wc -l) programs, 6-way, -std=c++23 -O2 -c"
 # path<TAB>options per program (`// huf-options:` header, allowlisted); a
 # program's own options follow -O2, so its -O level wins.
-( cd /home/ec2-user/HUF-SAEM && /opt/pytorch/bin/python -m Fuzz4All.huf_saem.options "$DIR" ) > "$OUT/jobs_$LABEL.txt"
+# COLLECT_IGNORE_OPTIONS=1 empties the options column: every program at plain -O2.
+( cd /home/ec2-user/HUF-SAEM && /opt/pytorch/bin/python -m Fuzz4All.huf_saem.options "$DIR" ) \
+  | if [ "${COLLECT_IGNORE_OPTIONS:-0}" = 1 ]; then awk -F'\t' '{print $1"\t"}'; else cat; fi > "$OUT/jobs_$LABEL.txt"
 echo "[$(ts)] programs with their own options: $(awk -F'\t' '$2!=""' "$OUT/jobs_$LABEL.txt" | wc -l)"
 xargs -P 6 -d '\n' -I{} bash -c 'IFS=$'"'"'\t'"'"' read -r f o <<< "{}"; timeout 60 '"$GXX"' -x c++ -std=c++23 -O2 $o -c "$f" -o /tmp/gap_obj_$$.o >/dev/null 2>&1 && echo OK || echo FAIL' < "$OUT/jobs_$LABEL.txt" > "$OUT/compile_$LABEL.txt"
 rm -f /tmp/gap_obj_*.o
