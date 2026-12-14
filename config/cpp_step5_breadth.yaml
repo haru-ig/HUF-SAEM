@@ -1,0 +1,52 @@
+# STEP 5 (prep) — extra breadth seeds for the first-time pipeline.
+#
+# 1000 more plain Fuzz4All programs, generated EXACTLY like step 0
+# (config/cpp_step0_reference.yaml): all phases off, no options. Together
+# with the 500 step-0 programs they form the ~1500 breadth seeds of the
+# 10k main run (same breadth seeds for the HUF-SAEM arm and the control).
+#
+# so step-0 programs look like the breadth generation of the main run.
+
+fuzzing:
+  output_folder: outputs/step5_breadth
+  num: 1000
+  total_time: 24          # hours
+  otf: true
+  resume: false
+  evaluate: false
+  use_hand_written_prompt: false
+  no_input_prompt: true   # required for Ollama backends
+  prompt_strategy: 3
+  log_level: 1
+
+target:
+  language: cpp
+  path_documentation: config/documentation/cpp/cpp_23.md
+  path_example_code: null
+  path_hand_written_prompt: null
+  trigger_to_generate_input: "// END OF DOCUMENTATION\n// BEGIN C++ PROGRAM"
+  input_hint: "#include <bits/stdc++.h>"
+  target_string: null
+
+llm:
+  temperature: 0.8
+  batch_size: 5
+  device: cuda
+  model_name: ollama/deepseek-coder-v2
+  max_length: 1024
+  additional_eos_tokens: []
+
+huf_saem:
+  phase1:
+    enabled: false
+  phase2:
+    enabled: false
+  phase3:
+    enabled: false
+  phase4:
+    enabled: false
+
+# Differential oracle off: step 0 only needs coverage. ICE / crash detection
+# is always active regardless.
+oracle:
+  enabled: false

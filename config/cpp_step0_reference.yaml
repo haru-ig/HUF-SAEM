@@ -1,0 +1,54 @@
+# STEP 0 — reference corpus for the first-time targeted-seed pipeline.
+#
+# 500 plain Fuzz4All programs (DeepSeek-Coder, documentation prompt), ALL
+# HUF-SAEM phases off, no options. Its GCC coverage (instrumented gcc-cov,
+# -O2, collect.sh) defines the step-1 targets: match.pd rules never applied
+# and optimiser / C++ front-end regions never executed. The programs are
+# reused later as breadth seeds.
+#
+# input_hint matches the recent main-run configs (v2 control / option-aware)
+# so step-0 programs look like the breadth generation of the main run.
+
+fuzzing:
+  output_folder: outputs/step0_reference
+  num: 500
+  total_time: 24          # hours
+  otf: true
+  resume: false
+  evaluate: false
+  use_hand_written_prompt: false
+  no_input_prompt: true   # required for Ollama backends
+  prompt_strategy: 3
+  log_level: 1
+
+target:
+  language: cpp
+  path_documentation: config/documentation/cpp/cpp_23.md
+  path_example_code: null
+  path_hand_written_prompt: null
+  trigger_to_generate_input: "// END OF DOCUMENTATION\n// BEGIN C++ PROGRAM"
+  input_hint: "#include <bits/stdc++.h>"
+  target_string: null
+
+llm:
+  temperature: 0.8
+  batch_size: 5
+  device: cuda
+  model_name: ollama/deepseek-coder-v2
+  max_length: 1024
+  additional_eos_tokens: []
+
+huf_saem:
+  phase1:
+    enabled: false
+  phase2:
+    enabled: false
+  phase3:
+    enabled: false
+  phase4:
+    enabled: false
+
+# Differential oracle off: step 0 only needs coverage. ICE / crash detection
+# is always active regardless.
+oracle:
+  enabled: false

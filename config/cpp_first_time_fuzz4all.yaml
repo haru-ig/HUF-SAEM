@@ -1,0 +1,68 @@
+# FUZZ4ALL-ONLY arm (first-time pipeline, third arm).
+#
+# Original Fuzz4All with two model substitutions: GPT-4o (instead of GPT-4)
+# for autoprompting, DeepSeek-Coder-v2 via Ollama (instead of StarCoder) for
+# generation. All HUF-SAEM phases off. Same budget (10000 inputs or 24 h)
+# and same differential oracle as the HUF-SAEM and control arms -- the one
+# deliberate deviation from original Fuzz4All (which only detects crashes),
+# so that the time budget buys every arm the same per-input checking.
+
+fuzzing:
+  output_folder: Results/cpp_huf_saem
+  num: 10000             # same input budget as the other arms
+  total_time: 24          # hours
+  otf: true               # on-the-fly validation, as in the other arms
+  resume: false
+  evaluate: false
+  use_hand_written_prompt: false
+  no_input_prompt: false
+  autoprompting: true     # original Fuzz4All autoprompting (re-enabled; upstream's latest version disabled it)
+  autoprompt_model: gpt-4o # original used gpt-4
+  prompt_strategy: 3
+  log_level: 1
+
+target:
+  language: cpp
+  path_documentation: config/documentation/cpp/cpp_23.md
+  path_example_code: null
+  path_hand_written_prompt: null
+  trigger_to_generate_input: "// END OF DOCUMENTATION\n// BEGIN C++ PROGRAM"
+  input_hint: "#include <bits/stdc++.h>"
+  target_string: null
+
+llm:
+  temperature: 0.8
+  batch_size: 5
+  device: cuda
+  model_name: ollama/deepseek-coder-v2
+  max_length: 1024
+  additional_eos_tokens: []
+
+# All HUF-SAEM phases disabled (plain Fuzz4All).
+huf_saem:
+  phase1:
+    enabled: false
+  phase2:
+    enabled: false
+  phase3:
+    enabled: false
+  phase4:
+    enabled: false
+
+oracle:
+  enabled: true
+  mode: differential
+  compilers:
+    - gcc14-g++
+  opt_levels: ["-O0", "-O1", "-O2", "-O3"]
+  std: c++23
+  extra_flags: ["-w"]
+  compile_timeout: 30
+  hang_threshold: 20
+  run_timeout: 5
+  mem_limit_mb: 2048
+  sanitize: true
+  sanitize_timeout: 20
+  cross_compiler_reject_is_bug: false
+  jobs: 4
+  bug_dir: null
