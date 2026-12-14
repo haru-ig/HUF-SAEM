@@ -266,6 +266,7 @@ class HUFSAEMCoordinator:
             exclude_known_bugs=bool(cfg.get("exclude_known_bugs", True)),
             max_bytes=int(cfg.get("max_seed_bytes", 4096)),
             rng=rng,
+            order=cfg.get("seed_order", "shuffle"),
         )
         temperature = cfg.get("temperature", self._llm_temperature)
 

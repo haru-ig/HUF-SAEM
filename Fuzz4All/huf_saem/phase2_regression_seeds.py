@@ -208,8 +208,13 @@ def load_seeds(
     exclude_known_bugs: bool = True,
     max_bytes: int = 4096,
     rng: Optional[random.Random] = None,
+    order: str = "shuffle",
 ) -> List[Seed]:
     """Accepted seeds from an extract_seeds.py manifest, torture/ first.
+
+    order="manifest" keeps the manifest's own order instead (no torture-first,
+    no shuffle), so a run emits its seeds in a fixed, chosen sequence -- e.g.
+    plain programs first, so the run's first inputs equal a plain Fuzz4All run.
 
     Known-bug seeds (ones that already crash or miscompile under the screening
     compiler) are excluded by default: they would only re-report bugs fixed
@@ -239,6 +244,10 @@ def load_seeds(
             if opts:
                 code = set_options(code, opts)
             seeds.append(Seed(r["id"], r["src"], code, r["class"]))
+    if order == "manifest":
+        return seeds
+    if order != "shuffle":
+        raise ValueError(f"seed order must be 'shuffle' or 'manifest', got {order!r}")
     torture = sorted((s for s in seeds if s.src.startswith("torture/")), key=lambda s: s.src)
     other = sorted((s for s in seeds if not s.src.startswith("torture/")), key=lambda s: s.src)
     rng.shuffle(other)

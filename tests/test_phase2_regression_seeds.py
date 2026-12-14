@@ -81,6 +81,23 @@ def test_load_seeds_filters_and_orders(tmp_path):
     assert "kb" in {s.id for s in load_seeds(manifest, seed_dir, exclude_known_bugs=False)}
 
 
+def test_load_seeds_manifest_order_keeps_file_order(tmp_path):
+    rows = [
+        {"src": "plain/b.C", "id": "p2", "accepted": True, "class": "run", "bytes": 100, "known_bug": []},
+        {"src": "torture/pr1.C", "id": "t1", "accepted": True, "class": "run", "bytes": 100, "known_bug": []},
+        {"src": "plain/a.C", "id": "p1", "accepted": True, "class": "run", "bytes": 100, "known_bug": []},
+        {"src": "opt/pr3.C", "id": "kb", "accepted": True, "class": "run", "bytes": 100, "known_bug": ["crash@-O2"]},
+        {"src": "matchpd/7.C", "id": "m7", "accepted": True, "class": "run", "bytes": 100, "known_bug": []},
+    ]
+    manifest, seed_dir = _write_manifest(tmp_path, rows)
+    # manifest order: no torture-first, no shuffle; filters still apply
+    assert [s.id for s in load_seeds(manifest, seed_dir, order="manifest")] == ["p2", "t1", "p1", "m7"]
+    # default unchanged
+    assert [s.id for s in load_seeds(manifest, seed_dir)][0] == "t1"
+    with pytest.raises(ValueError):
+        load_seeds(manifest, seed_dir, order="sorted")
+
+
 # -- scheduling ---------------------------------------------------------------
 
 
