@@ -1,0 +1,70 @@
+# STEP 0 PILOT — diverse plain generation (100 programs) vs the first 100 of
+# the current step 0 (config/cpp_step0_reference.yaml). Identical except for
+# fuzzing.diverse_generation: requirements + rotating Focus prompt, strategies
+# fresh/directed/combine (no "semantically equivalent"), dedup gate, real
+# Ollama sampling options. Compared by experiments/step0_diverse/run_pilot.sh.
+#
+# --- original step-0 header ---
+# STEP 0 — reference corpus for the first-time targeted-seed pipeline.
+#
+# 500 plain Fuzz4All programs (DeepSeek-Coder, documentation prompt), ALL
+# HUF-SAEM phases off, no options. Its GCC coverage (instrumented gcc-cov,
+# -O2, collect.sh) defines the step-1 targets: match.pd rules never applied
+# and optimiser / C++ front-end regions never executed. The programs are
+# reused later as breadth seeds.
+#
+# input_hint matches the recent main-run configs (v2 control / option-aware)
+# so step-0 programs look like the breadth generation of the main run.
+
+fuzzing:
+  output_folder: outputs/step0_diverse_pilot
+  num: 100
+  total_time: 24          # hours
+  otf: true
+  resume: false
+  evaluate: false
+  use_hand_written_prompt: false
+  no_input_prompt: true   # required for Ollama backends
+  prompt_strategy: 3
+  log_level: 1
+  diverse_generation:
+    enabled: true
+    seed: 20261215
+    strategy_weights: {fresh: 0.6, directed: 0.25, combine: 0.15}
+    min_pool: 5            # directed/combine need this many accepted programs
+    max_retries: 3         # regenerate duplicates up to this many times
+    near_dup_threshold: 0.8  # 5-gram Jaccard on identifier/literal-normalised tokens
+    temperature: 1.0       # original Fuzz4All value; previously Ollama defaults
+    num_predict: 1024      # = llm.max_length
+
+target:
+  language: cpp
+  path_documentation: config/documentation/cpp/cpp_23.md
+  path_example_code: null
+  path_hand_written_prompt: null
+  trigger_to_generate_input: "// END OF DOCUMENTATION\n// BEGIN C++ PROGRAM"
+  input_hint: "#include <bits/stdc++.h>"
+  target_string: null
+
+llm:
+  temperature: 0.8
+  batch_size: 5
+  device: cuda
+  model_name: ollama/deepseek-coder-v2
+  max_length: 1024
+  additional_eos_tokens: []
+
+huf_saem:
+  phase1:
+    enabled: false
+  phase2:
+    enabled: false
+  phase3:
+    enabled: false
+  phase4:
+    enabled: false
+
+# Differential oracle off: step 0 only needs coverage. ICE / crash detection
+# is always active regardless.
+oracle:
+  enabled: false

@@ -1,0 +1,62 @@
+# STEP 0 + BREADTH (redo, diverse generation) — first-time pipeline v2.
+#
+# One run of 1500 plain programs with fuzzing.diverse_generation (validated by
+# the 100-program pilot, config/cpp_step0_diverse_pilot.yaml: 28.9% vs 19.9%
+# lines at 100 programs). One run instead of two so the dedup gate covers
+# step 0 and breadth together. Split by experiments/step0_diverse/run_regen.sh:
+#   0..499    -> outputs/step0_diverse        (step 0: defines step-1 targets)
+#   500..1499 -> outputs/step5_breadth_diverse (breadth seeds, both arms)
+# All HUF-SAEM phases off, no options, oracle off -- as the original step 0.
+
+fuzzing:
+  output_folder: outputs/step0_breadth_diverse_1500
+  num: 1500
+  total_time: 24          # hours
+  otf: true
+  resume: false
+  evaluate: false
+  use_hand_written_prompt: false
+  no_input_prompt: true   # required for Ollama backends
+  prompt_strategy: 3
+  log_level: 1
+  diverse_generation:
+    enabled: true
+    seed: 20261216
+    strategy_weights: {fresh: 0.6, directed: 0.25, combine: 0.15}
+    min_pool: 5            # directed/combine need this many accepted programs
+    max_retries: 3         # regenerate duplicates up to this many times
+    near_dup_threshold: 0.8  # 5-gram Jaccard on identifier/literal-normalised tokens
+    temperature: 1.0       # original Fuzz4All value; previously Ollama defaults
+    num_predict: 1024      # = llm.max_length
+
+target:
+  language: cpp
+  path_documentation: config/documentation/cpp/cpp_23.md
+  path_example_code: null
+  path_hand_written_prompt: null
+  trigger_to_generate_input: "// END OF DOCUMENTATION\n// BEGIN C++ PROGRAM"
+  input_hint: "#include <bits/stdc++.h>"
+  target_string: null
+
+llm:
+  temperature: 0.8
+  batch_size: 5
+  device: cuda
+  model_name: ollama/deepseek-coder-v2
+  max_length: 1024
+  additional_eos_tokens: []
+
+huf_saem:
+  phase1:
+    enabled: false
+  phase2:
+    enabled: false
+  phase3:
+    enabled: false
+  phase4:
+    enabled: false
+
+# Differential oracle off: step 0 only needs coverage. ICE / crash detection
+# is always active regardless.
+oracle:
+  enabled: false

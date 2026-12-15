@@ -340,7 +340,48 @@ class Target(object):
                 self.apply_source_aware_prompt(aug)
         self.m_logger.logo("Done", level=LEVEL.INFO)
 
+    def _diverse(self):
+        """DiverseGenerator when fuzzing.diverse_generation.enabled, else None."""
+        if not hasattr(self, "_dg"):
+            self._dg = None
+            cfg = getattr(self, "config_dict", {}).get("fuzzing", {}).get("diverse_generation") or {}
+            if cfg.get("enabled"):
+                from Fuzz4All.huf_saem.diverse_generation import DiverseGenerator
+
+                self._dg = DiverseGenerator(
+                    cfg, self.prompt_used["separator"], self.prompt_used["begin"], self.wrap_in_comment
+                )
+                self.m_logger.logo("Diverse generation enabled", level=LEVEL.INFO)
+        return self._dg
+
+    def _diverse_generate(self, dg) -> List[str]:
+        import json
+
+        def call_llm(prompt, options):
+            self.g_logger.logo(prompt, level=LEVEL.VERBOSE)
+            if getattr(self, "backend", None) == "ollama" and HAS_OLLAMA:
+                response = ollama.chat(
+                    model=self.ollama_model_name,
+                    messages=[{"role": "user", "content": prompt}],
+                    options=options or None,
+                )
+                content = response["message"]["content"]
+                code = simple_parse(content)
+                return code if code else content
+            return self.model.generate(
+                prompt, batch_size=1, temperature=options.get("temperature", self.temperature),
+                max_length=self.max_length,
+            )[0]
+
+        code, info = dg.generate(call_llm)
+        with open(os.path.join(self.folder, "diverse_log.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({k: v for k, v in info.items() if k != "prompt"}) + "\n")
+        return [code]
+
     def generate_model(self) -> List[str]:
+        dg = self._diverse()
+        if dg is not None:
+            return self._diverse_generate(dg)
         self.g_logger.logo(self.prompt, level=LEVEL.VERBOSE)
         if getattr(self, "backend", None) == "ollama" and HAS_OLLAMA:
             response = ollama.chat(
@@ -409,6 +450,12 @@ class Target(object):
 
     # update
     def update(self, **kwargs):
+        dg = self._diverse()
+        if dg is not None:
+            for result, code in kwargs["prev"]:
+                if result == FResult.SAFE and self.filter(code):
+                    dg.accept(self.clean_code(code))
+            return
         new_code = ""
         for result, code in kwargs["prev"]:
             if (
