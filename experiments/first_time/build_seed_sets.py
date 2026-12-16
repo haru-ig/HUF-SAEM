@@ -10,6 +10,10 @@ Plain programs are taken AS GENERATED, in generation order (0.fuzz, 1.fuzz,
 1500 inputs of both arms are exactly a plain Fuzz4All run's output.
 
 Seeds are symlinked as <id>.cpp; nothing is copied or edited.
+
+Defaults reproduce v1 (517 extras). --v2 uses the diverse-generation corpora
+and experiments/first_time_v2; there the control-extra count is taken from the
+number of accepted targeted seeds, so both arms get equally long seed lists.
 """
 
 from __future__ import annotations
@@ -64,10 +68,26 @@ def write_set(name: str, rows) -> None:
     print(f"{name}: {len(rows)} seeds -> {d}")
 
 
+V2_OUT = os.path.join(REPO, "experiments/first_time_v2")
+V2_PLAIN = [
+    ("step0", os.path.join(REPO, "outputs/step0_diverse"), 500),
+    ("breadth", os.path.join(REPO, "outputs/step5_breadth_diverse"), 1000),
+]
+V2_EXTRA = ("ctlextra", os.path.join(REPO, "outputs/step5_control_extra_diverse"))
+
+
 def main() -> None:
-    plain = [row for label, folder, n in PLAIN for row in plain_rows(label, folder, n)]
-    write_set("seeds_hufsaem", plain + targeted_rows())
-    write_set("seeds_control", plain + plain_rows(*EXTRA))
+    global OUT, TARGETED
+    plain_spec, extra = PLAIN, EXTRA
+    if "--v2" in sys.argv[1:]:
+        OUT, TARGETED = V2_OUT, os.path.join(V2_OUT, "target_seeds")
+        plain_spec = V2_PLAIN
+    plain = [row for label, folder, n in plain_spec for row in plain_rows(label, folder, n)]
+    targeted = targeted_rows()
+    if "--v2" in sys.argv[1:]:
+        extra = V2_EXTRA + (len(targeted),)
+    write_set("seeds_hufsaem", plain + targeted)
+    write_set("seeds_control", plain + plain_rows(*extra))
 
 
 if __name__ == "__main__":

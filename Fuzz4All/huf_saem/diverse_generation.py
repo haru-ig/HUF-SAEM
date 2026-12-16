@@ -14,7 +14,8 @@ near-copies (step 0: 187 distinct of 500). This module replaces that loop when
   * dedup gate: a generation whose normalised token stream equals, or whose
     shingle Jaccard similarity reaches `near_dup_threshold` with, an earlier
     generation is regenerated (up to `max_retries`);
-  * real sampling options (temperature, num_predict) for the Ollama call.
+  * real sampling options (temperature, num_predict) for the Ollama call;
+  * dedup_preload: earlier corpora a separate run must not repeat.
 
 Hints are C++ language features only -- no GCC internals -- so the corpus stays
 "first-time, no knowledge of the compiler".
@@ -22,8 +23,10 @@ Hints are C++ language features only -- no GCC internals -- so the corpus stays
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import itertools
+import os
 import random
 import re
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -164,6 +167,15 @@ class DiverseGenerator:
         self.max_retries = int(cfg.get("max_retries", 3))
         self.options = {k: cfg[k] for k in ("temperature", "num_predict", "top_p") if k in cfg}
         self.dedup = DedupIndex(float(cfg.get("near_dup_threshold", 0.8)))
+        # dedup_preload: folders of earlier programs (e.g. step 0 + breadth) a
+        # separate run must not repeat. They only enter the dedup index, not
+        # the pool shown in directed/combine prompts.
+        self.preloaded = 0
+        for folder in cfg.get("dedup_preload") or []:
+            for path in sorted(glob.glob(os.path.join(folder, "*.fuzz"))):
+                with open(path, errors="replace") as f:
+                    self.dedup.add(f.read())
+                self.preloaded += 1
         self.pool: List[str] = []           # accepted (compiling, non-duplicate) programs
         self._focus_bag: List[str] = []
         self.stats = {s: 0 for s in STRATEGIES}

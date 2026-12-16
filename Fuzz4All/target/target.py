@@ -351,7 +351,7 @@ class Target(object):
                 self._dg = DiverseGenerator(
                     cfg, self.prompt_used["separator"], self.prompt_used["begin"], self.wrap_in_comment
                 )
-                self.m_logger.logo("Diverse generation enabled", level=LEVEL.INFO)
+                self.m_logger.logo(f"Diverse generation enabled (dedup preloaded: {self._dg.preloaded})", level=LEVEL.INFO)
         return self._dg
 
     def _diverse_generate(self, dg) -> List[str]:

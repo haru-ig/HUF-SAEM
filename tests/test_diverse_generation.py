@@ -74,3 +74,12 @@ def test_generate_regenerates_duplicates():
     second, info = g.generate(lambda p, o: next(outs))
     assert first == A and second == B and info["attempt"] == 1
     assert g.stats["rejected_exact"] == 1
+
+
+def test_dedup_preload_rejects_programs_from_earlier_corpus(tmp_path):
+    (tmp_path / "0.fuzz").write_text(A)
+    g = make(dedup_preload=[str(tmp_path)])
+    assert g.preloaded == 1
+    outs = iter([A_RENAMED, B])
+    code, info = g.generate(lambda p, o: next(outs))
+    assert code == B and info["attempt"] == 1 and g.pool == []
