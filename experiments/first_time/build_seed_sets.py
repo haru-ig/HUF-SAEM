@@ -14,6 +14,7 @@ Seeds are symlinked as <id>.cpp; nothing is copied or edited.
 Defaults reproduce v1 (517 extras). --v2 uses the diverse-generation corpora
 and experiments/first_time_v2; there the control-extra count is taken from the
 number of accepted targeted seeds, so both arms get equally long seed lists.
+--run-dir <final_experiment_k> does the same inside one final-experiment run folder.
 """
 
 from __future__ import annotations
@@ -79,6 +80,19 @@ V2_EXTRA = ("ctlextra", os.path.join(REPO, "outputs/step5_control_extra_diverse"
 def main() -> None:
     global OUT, TARGETED
     plain_spec, extra = PLAIN, EXTRA
+    if "--run-dir" in sys.argv[1:]:
+        # final experiment: everything inside one run folder (final_experiment_<k>)
+        run = os.path.abspath(sys.argv[sys.argv.index("--run-dir") + 1])
+        OUT, TARGETED = os.path.join(run, "seed_sets"), os.path.join(run, "steps1_4", "target_seeds")
+        plain = [row for label, folder, n in [("step0", os.path.join(run, "step0_breadth", "step0"), 500),
+                                              ("breadth", os.path.join(run, "step0_breadth", "breadth"), 1000)]
+                 for row in plain_rows(label, folder, n)]
+        targeted = targeted_rows()
+        os.makedirs(OUT, exist_ok=True)
+        write_set("seeds_hufsaem", plain + targeted)
+        write_set("seeds_control", plain + plain_rows("ctlextra", os.path.join(run, "control_extras", "corpus"),
+                                                      len(targeted)))
+        return
     if "--v2" in sys.argv[1:]:
         OUT, TARGETED = V2_OUT, os.path.join(V2_OUT, "target_seeds")
         plain_spec = V2_PLAIN

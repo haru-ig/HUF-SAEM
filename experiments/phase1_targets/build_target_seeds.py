@@ -102,6 +102,8 @@ def main():
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("-j", type=int, default=2)
     ap.add_argument("--model", default="deepseek-coder-v2")
+    ap.add_argument("--seed-base", type=int, default=0,
+                    help="added to every Ollama sampling seed (repeated runs of the pipeline)")
     a = ap.parse_args()
 
     targets = {json.loads(l)["id"]: json.loads(l) for p in a.targets for l in open(p)}
@@ -120,7 +122,7 @@ def main():
         for k in range(a.attempts):
             try:
                 resp = ollama.chat(model=a.model, messages=[{"role": "user", "content": prompt}],
-                                   options={"temperature": 0.4, "seed": 1000 * i + k, "num_predict": 2048})
+                                   options={"temperature": 0.4, "seed": a.seed_base + 1000 * i + k, "num_predict": 2048})
                 code = extract_code(resp["message"]["content"])
                 if h.get("options"):
                     # option-aware hint: the seed is compiled with the options

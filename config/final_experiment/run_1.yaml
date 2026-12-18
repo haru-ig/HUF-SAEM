@@ -1,0 +1,38 @@
+# FINAL EXPERIMENT — run 1 of 5: HUF-SAEM vs control (first-time pipeline v2).
+# Run 1 is the first-time pipeline v2 run (2026-12-15..17), already DONE and copied to
+# final_experiment_1/. This file only records its settings; the driver does not rerun it
+# (it computes run 1's coverage curves). Differences from runs 2-5: total_time 24 h (never
+# reached: arms finished at 10k inputs in 14.1 h / 17.7 h), seed builder seed_base 0.
+#
+# One file per run. experiments/final/materialize.py turns it into the four stage
+# configs in <output_dir>/configs/ (copies of the v2 templates with this run's
+# paths, seeds and budget); experiments/final/run_one.sh <this file> runs the run.
+
+run: 1
+output_dir: final_experiment_1
+
+seeds:
+  step0_breadth: 20261216     # fuzzing.diverse_generation.seed, step 0 + breadth (1500)
+  control_extra: 20261217     # fuzzing.diverse_generation.seed, control extras
+  target_seed_base: 0  # step 4: added to DeepSeek sampling seeds (build_target_seeds.py --seed-base)
+  phase2_rng: 0       # huf_saem.phase2.rng_seed, both arms
+
+budget:                  # both arms
+  num_inputs: 10000      # stopping rule
+  total_hours: 24    # safety cap only (should never bind)
+
+step0_breadth:
+  num_programs: 1500     # 0..499 = step 0 (defines step-1 targets), 500..1499 = breadth
+  num_step0: 500
+
+control_extras: auto     # = number of accepted targeted seeds of this run (step 4)
+
+templates:               # everything not set above is taken unchanged from these
+  step0_breadth: config/cpp_step0_breadth_diverse.yaml
+  control_extra: config/cpp_step5_control_extra_diverse.yaml
+  hufsaem: config/cpp_first_time_v2_hufsaem.yaml
+  control: config/cpp_first_time_v2_control.yaml
+
+curves:                  # coverage vs #inputs and vs time, replayed after the run
+  early: [10, 25, 50, 100, 250]
+  interval: 500
