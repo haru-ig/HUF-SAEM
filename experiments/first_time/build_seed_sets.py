@@ -45,10 +45,16 @@ def plain_rows(label: str, folder: str, n: int):
 
 
 def targeted_rows():
-    rows = []
+    rows, seen = [], set()
     for line in open(os.path.join(TARGETED, "manifest.jsonl")):
         r = json.loads(line)
         if r.get("accepted"):
+            # id = sha1 of the program text: two targets can yield the identical
+            # program; keep the first, it is one seed (seen in final run 3)
+            if r["id"] in seen:
+                print(f"  duplicate targeted seed {r['id']} ({r['src']}), skipped")
+                continue
+            seen.add(r["id"])
             rows.append((r, os.path.join(TARGETED, "seeds", f"{r['id']}.cpp")))
     return rows
 

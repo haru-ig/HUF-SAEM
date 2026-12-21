@@ -11,7 +11,8 @@
 #   7. coverage curves (own options; last point = final) + plain -O2 coverage
 #   8. results.txt: coverage, match.pd rules, areas, wrong_code counts
 #
-# usage: run_one.sh config/final_experiment/run_<k>.yaml
+# usage: [START_STAGE=5] run_one.sh config/final_experiment/run_<k>.yaml
+#   START_STAGE=5 resumes a run whose stages 1-4 finished (arms/ must be empty)
 set -uo pipefail
 REPO=/home/ec2-user/HUF-SAEM; cd $REPO
 source /opt/pytorch/bin/activate
@@ -22,11 +23,16 @@ G=$REPO/experiments/gap_analysis; M="python experiments/final/materialize.py $RU
 GEN="--batch_size 5 --model_name ollama/deepseek-coder-v2 --target g++"
 ts() { date -u '+%F %T'; }
 die() { echo "[$(ts)] RUN $K FAILED: $*"; exit 1; }
-[ -e "$F/arms" ] && die "$F/arms already exists"
+START=${START_STAGE:-1}
+if [ "$START" -le 1 ]; then [ -e "$F/arms" ] && die "$F/arms already exists"
+else [ -n "$(ls -A $F/arms 2>/dev/null)" ] && die "$F/arms not empty"; fi
 mkdir -p $F/{configs,logs,coverage,step0_breadth,control_extras,steps1_4,seed_sets,arms}
 cp -a $RUNF $F/configs/run.yaml
-git -C $REPO rev-parse --short HEAD > $F/configs/code_commit.txt
-echo "[$(ts)] RUN $K start -> $F"
+if [ "$START" -le 1 ]; then git -C $REPO rev-parse --short HEAD > $F/configs/code_commit.txt
+else echo "stages $START-8: $(git -C $REPO rev-parse --short HEAD)" >> $F/configs/code_commit.txt; fi
+echo "[$(ts)] RUN $K start (stage $START) -> $F"
+
+if [ "$START" -le 4 ]; then
 
 # 1. step 0 + breadth -------------------------------------------------------- #
 C=$($M step0_breadth)
@@ -93,6 +99,8 @@ n=$(ls $F/control_extras/corpus/*.fuzz | wc -l); echo "[$(ts)]   generated $n"
 [ "$n" -ge "$N" ] || die "control extras incomplete ($n of $N)"
 grep -h "preloaded" $F/control_extras/corpus/log.txt | sed 's/^/  /'
 python experiments/step0_diverse/pilot_metrics.py ctlextra=$F/control_extras/corpus > $F/logs/metrics_control_extras.txt 2>&1
+
+fi  # stages 1-4
 
 # 5. seed sets ------------------------------------------------------------------ #
 python experiments/first_time/build_seed_sets.py --run-dir $F | sed 's/^/  /' || die "seed sets"
