@@ -302,6 +302,9 @@ oracle:
   cross_compiler_reject_is_bug: false
   jobs: 4
   bug_dir: null               # defaults to <output_folder>/bugs_found
+  pie: true                   # always build -fPIE -pie (determinism gate); default true
+  warnings_gate: true         # gate 3; default true
+  nondet_filter: true         # gate 2; default true
 ```
 
 Each program is compiled under every (compiler, -O level) pair, using the program's
@@ -310,16 +313,33 @@ stream**, and stdout and exit status are compared. With stdin closed,
 `int n; std::cin >> n;` would leave `n` holding stack garbage that differs per `-O`
 level, so real input matters.
 
-A divergence must survive three gates before it is reported:
+A divergence must survive these gates, in order, before it is reported:
 
-1. **Determinism.** The reference binary is run twice, and a program that prints an
-   address or a timestamp is dropped. Programs are built `-fPIE -pie` so that ASLR
-   moves addresses between runs and the gate can see them.
-2. **UB.** The program is rebuilt with ASan+UBSan at `-O1` and run. If the sanitizers
-   complain, the divergence is the program's fault.
-3. **Uninitialised reads.** The program is built with
-   `-ftrivial-auto-var-init=zero` and with `=pattern`. A behaviour change means it
-   read an uninitialised local. This needs GCC 12+.
+1. **Determinism.** The reference binary is run twice. Binaries are always built
+   `-fPIE -pie` (`pie: true`, independent of `extra_flags`), so a printed address
+   moves between runs and the program is dropped.
+2. **Nondeterministic sources** (`nondet_filter: true`). This is a static check:
+   - **Seeded RNG:** a program using `std::random_device`, `time()`, `getpid()` or
+     `this_thread::get_id` is dropped.
+   - **Timing:** for a program using clocks (`steady_clock`, `clock()`, …), lines
+     that look like timings are masked and the outputs compared again. It is
+     dropped only if that removes the divergence, so a real miscompile next to a
+     timing print still gets reported.
+3. **Compiler warnings** (`warnings_gate: true`). `-O2` with the program's options
+   must not warn `-Wformat=` (printf type mismatch), `-Wreturn-local-addr`,
+   `-Wdangling-pointer` or `-Wuninitialized` (including a member initialised from a
+   later-declared member).
+4. **UB.** The program is rebuilt with
+   `-fsanitize=address,undefined,float-cast-overflow,pointer-subtract`
+   (`ASAN_OPTIONS=detect_invalid_pointer_pairs=2`) at **-O0 and -O1**.
+   - **Complaint:** any sanitizer report means the divergence is the program's
+     fault.
+   - **Timeout:** a sanitized run that times out is not evidence of a clean
+     program. If every sanitized run times out, the verdict is `inconclusive`
+     (not reported).
+5. **Uninitialised reads.** The program is built with
+   `-ftrivial-auto-var-init=zero` and `=pattern`, at -O0 and at -O1. A behaviour
+   change means it read an uninitialised local. This needs GCC 12+.
 
 Findings land in `<bug_dir>/<kind>/<hash>/` as `program.cpp`, `report.txt` and
 `report.json`. Kinds: `ice`, `compiler_signal`, `compile_hang`, `wrong_code`,
@@ -332,17 +352,27 @@ runtime libraries. Without them the sanitizer build dies at load time
 (`libasan.so.N` not found). The gate reads that as "no UB", so every divergence gets
 reported. `libasan8` is the runtime for `gcc14-g++`.
 
-**Known gaps, from the final-experiment triage** (`final_experiment_summary/triage/SUMMARY.txt`).
-The 5 runs produced 138 reports. 2 were GCC bugs; the rest got past the gates because:
+**Validation against the final experiment.** Gates 2–5 and the PIE fix were added
+after the triage (`final_experiment_summary/triage/SUMMARY.txt`). Replaying all 138
+reports from the 5 runs through the updated oracle gave these results:
 
-| Gap | Fix (proposed, not yet implemented) |
-|---|---|
-| float→int overflow is not in GCC's `-fsanitize=undefined` (largest class) | add `-fsanitize=float-cast-overflow` |
-| the UB gate runs only at `-O1`; there an out-of-bounds loop can hang, and a timeout counts as "no UB" | also run at `-O0`; treat a timeout as inconclusive |
-| pointer subtraction between different objects (result = stack layout) | `-fsanitize=pointer-subtract` with `ASAN_OPTIONS=detect_invalid_pointer_pairs=2` |
-| `printf` type mismatches, returning local addresses, uninitialised members | reject on `-Wformat` / `-Wreturn-local-addr` / `-Wuninitialized` |
-| timing output, `std::random_device`, `%p`: stable across two runs, but nondeterministic | static filter for these sources |
-| member read before construction (`a(b)` with `b` declared later) | also run the auto-var-init gate at `-O0` |
+| | Before | After |
+|---|---|---|
+| Real GCC-bug reports (SCCP, Graphite) | 18 | **18** (all still `wrong_code`) |
+| False positives | 120 | **17** |
+
+The 17 that remain:
+- **11:** libm vs compile-time folding (conforming; see below)
+- **2:** `__builtin_object_size`
+- **1 each:** struct padding bytes, a memory-dependent huge allocation, a
+  strict-aliasing violation, and a pointer to a dead local VLA that
+  `-Wdangling-pointer` misses
+
+`tests/test_oracle_controls.py` pins each fixed class and both real bugs.
+
+Note: before this change PIE was silently off in every run whose config set
+`extra_flags`, which includes the final experiment. Gate counts are therefore not
+directly comparable with earlier runs.
 
 **Conforming divergences no gate can catch.** These have to be recognised during
 triage:

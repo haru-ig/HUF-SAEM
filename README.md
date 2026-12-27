@@ -102,9 +102,16 @@ Every generated program also goes through a differential oracle
 - **Differential check:** each program is compiled at `gcc14-g++ -O0/-O1/-O2/-O3`,
   every binary is run, and stdout and exit status are compared. A divergence is a
   wrong-code candidate.
-- **Filters:** candidates are dropped if they fail a determinism re-run, if an
-  ASan+UBSan build reports UB, or if an uninitialised-read check
-  (`-ftrivial-auto-var-init`) explains them.
+- **Filters:** candidates are dropped if any of these explains them:
+  - a determinism re-run (the binaries are PIE)
+  - a static check for nondeterministic sources (seeded RNGs; timing lines are
+    masked)
+  - compiler warnings that mean the program is broken
+  - an ASan+UBSan+float-cast-overflow+pointer-subtract run at -O0 and -O1
+  - an uninitialised-read check (`-ftrivial-auto-var-init`)
+
+  These were tightened after the final experiment's triage. On its 138 reports, all
+  18 real-bug reports are still reported, while false positives fall from 120 to 17.
 - **Crash detection:** compiler crashes (ICE, signal, compile hang) are always
   detected.
 
@@ -177,8 +184,9 @@ report in `final_experiment_summary/triage/`:
 
 The other reports came from the generated programs themselves, not from GCC: UB
 (mostly float→int overflow), cross-object pointer arithmetic, libm versus
-compile-time math folding, and nondeterministic output. `SUMMARY.txt` lists oracle
-improvements that would filter most of them.
+compile-time math folding, and nondeterministic output. The oracle has since been
+updated to filter most of these (see the bug oracle section above and
+`how_to_run.md`).
 
 ---
 

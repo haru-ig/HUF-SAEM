@@ -185,3 +185,127 @@ int main() {
 }
 """)
     assert verdict.kind == "safe", verdict.summary
+
+
+# -- fixes from the final-experiment triage (2026-12-27) -----------------------
+# Each control is a false-positive class that got past the gates in the 5-run
+# final experiment (final_experiment_summary/triage/SUMMARY.txt), plus the two
+# real GCC bugs it found, which must still be reported.
+
+def test_float_cast_overflow_is_ub(oracle, tmp_path):
+    """float->int overflow: not in GCC's -fsanitize=undefined; the largest class."""
+    verdict = _check(oracle, tmp_path, "fco", """
+#include <cstdio>
+int main() { float f = 3.4e38f; int i = (int)f; printf("%d\\n", i); }
+""")
+    assert verdict.kind == "ub", verdict.summary
+    assert "outside the range" in verdict.detail
+
+
+def test_out_of_bounds_loop_that_hangs_when_optimised_is_ub(oracle, tmp_path):
+    """size_t i >= 0 is always true: -O0 segfaults, -O1+ loops forever. The
+    -O1 sanitized build hangs too, so only the -O0 gate can see the bad read."""
+    verdict = _check(oracle, tmp_path, "oob_hang", """
+#include <array>
+#include <iostream>
+double f(const std::array<double, 5>& c, double x) {
+    double r = 0.0;
+    for (std::size_t i = 4; i >= 0; --i) r = r * x + c[i];
+    return r;
+}
+int main() {
+    std::array<double, 5> c = {1.0, -3.0, 3.0, -1.0, 1.0};
+    std::cout << f(c, 2.0) << std::endl;
+}
+""")
+    assert verdict.kind == "ub", verdict.summary
+
+
+def test_pointer_subtraction_across_objects_is_ub(oracle, tmp_path):
+    verdict = _check(oracle, tmp_path, "psub", """
+#include <cstdio>
+int main() { char a[1], b[1], c[1]; char *p = a, *q = b, *r = c; printf("%td\\n", (p - q) - (p - r)); }
+""")
+    assert verdict.kind == "ub", verdict.summary
+
+
+def test_member_initialised_from_later_member_is_ub(oracle, tmp_path):
+    verdict = _check(oracle, tmp_path, "member_order", """
+#include <cstdio>
+struct S { int a, b; S(int x) : a(b), b(x) {} };
+int main() { S s(5); printf("%d %d\\n", s.a, s.b); }
+""")
+    assert verdict.kind == "ub", verdict.summary
+
+
+def test_warning_gate_flags_printf_type_mismatch(oracle, tmp_path):
+    src = tmp_path / "fmt.cpp"
+    src.write_text('#include <cstdio>\nint main() { double d = 3.5; printf("%d\\n", d); }\n')
+    assert oracle._warning_report(oracle.compilers[0], str(src)) is not None
+    ok = tmp_path / "fmt_ok.cpp"
+    ok.write_text('#include <cstdio>\nint main() { double d = 3.5; printf("%f\\n", d); }\n')
+    assert oracle._warning_report(oracle.compilers[0], str(ok)) is None
+
+
+def _runs(*outputs):
+    from Fuzz4All.huf_saem.oracle import _Config, _Proc
+    return [(_Config("g++", f"-O{i}"), _Proc(0, out, "", False, 0.0)) for i, out in enumerate(outputs)]
+
+
+def test_nondet_filter_drops_seeded_rng(oracle, tmp_path):
+    src = tmp_path / "rng.cpp"
+    src.write_text("#include <random>\nint main(){ std::mt19937 g(std::random_device{}()); }\n")
+    assert oracle._nondet_source_report(str(src), _runs("1\n", "2\n")) is not None
+
+
+def test_nondet_filter_masks_timing_but_keeps_real_divergence(oracle, tmp_path):
+    """A timing line alone is dropped; a different result next to it is not."""
+    src = tmp_path / "timing.cpp"
+    src.write_text("#include <chrono>\nint main(){ auto t = std::chrono::steady_clock::now(); }\n")
+    only_timing = _runs("fib=55\nComputation time: 2 microseconds\n",
+                        "fib=55\nComputation time: 1 microseconds\n")
+    assert oracle._nondet_source_report(str(src), only_timing) is not None
+    real = _runs("fib=55\nComputation time: 2 microseconds\n",
+                 "fib=54\nComputation time: 1 microseconds\n")
+    assert oracle._nondet_source_report(str(src), real) is None
+
+
+def test_pie_survives_custom_extra_flags():
+    """extra_flags: ["-w"] in a config used to drop -fPIE/-pie silently."""
+    from Fuzz4All.huf_saem.oracle import oracle_from_config
+    orc = oracle_from_config({"oracle": {"enabled": True, "compilers": [_compiler()], "extra_flags": ["-w"]},
+                              "fuzzing": {"output_folder": "/tmp"}})
+    assert "-fPIE" in orc.extra_flags and "-pie" in orc.extra_flags
+
+
+def test_real_gcc_bug_sccp_is_still_reported(oracle, tmp_path):
+    """GCC 13+ SCCP final value replacement bug found in the final experiment."""
+    verdict = _check(oracle, tmp_path, "sccp", """
+#include <cstdio>
+__attribute__((noipa)) unsigned long long f() {
+  unsigned long long r = 1;
+  for (int i = 0; i < 32; ++i) r |= 1 << i;
+  return r;
+}
+int main() { printf("%llx\\n", f()); }
+""")
+    assert verdict.kind == "wrong_code", verdict.summary
+
+
+def test_real_gcc_bug_graphite_is_still_reported(oracle, tmp_path):
+    """Graphite reduction live-out bug found in the final experiment."""
+    verdict = _check(oracle, tmp_path, "graphite", """// huf-options: -floop-nest-optimize
+__attribute__((noipa)) double f(int n, int m, double *a) {
+  double s = 0.0;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < m; ++j)
+      s += a[i * m + j];
+  return s;
+}
+int main(void) {
+  double a[4] = {1,1,1,1};
+  if (f(2, 0, a) != 0.0) __builtin_abort();
+  return 0;
+}
+""")
+    assert verdict.kind == "wrong_code", verdict.summary

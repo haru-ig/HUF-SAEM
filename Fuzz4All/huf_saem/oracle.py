@@ -12,9 +12,19 @@ config so that existing ablation arms keep their exact previous behaviour:
   2. **Differential execution** -- compiles the same program under several
      (compiler, -O level) configurations, runs each binary, and compares
      stdout + exit status. A divergence is a wrong-code (miscompilation)
-     candidate. Candidates are gated behind a determinism re-run and a
-     sanitizer pass, so undefined behaviour in the generated program is not
-     reported as a compiler bug.
+     candidate. Before it is reported it must pass, in order: a determinism
+     re-run (binaries are PIE, so printed addresses move), a static
+     nondeterministic-source check (seeded RNGs; timing lines are masked and
+     the outputs re-compared), a compiler-warning check (-Wformat=,
+     -Wreturn-local-addr, -Wdangling-pointer, -Wuninitialized), an
+     ASan+UBSan(+float-cast-overflow, pointer-subtract) run at -O0 and -O1
+     (a timed-out run never counts as clean), and an uninitialised-read check
+     (-ftrivial-auto-var-init zero vs pattern at -O0 and -O1). Undefined or
+     nondeterministic behaviour in the generated program is therefore not
+     reported as a compiler bug. Replaying the 138 reports of the 5-run final
+     experiment: 18/18 real GCC-bug reports still reported, false positives
+     120 -> 17 (remaining: libm vs compile-time folding, object-size builtin,
+     padding bytes, ...).
 
 The oracle never modifies the program it is given and writes its artefacts
 only under ``bug_dir``.
@@ -284,13 +294,7 @@ class DifferentialOracle:
         compilers: Sequence[str] = ("g++",),
         opt_levels: Sequence[str] = ("-O0", "-O1", "-O2", "-O3"),
         std: str = "c++23",
-        # -fPIE/-pie is not a hardening choice here, it is what makes the
-        # determinism gate work. gcc14-g++ on Amazon Linux links non-PIE by
-        # default, so a program that prints a pointer gets a fixed address:
-        # identical across two runs of one binary (the gate sees determinism)
-        # but different across -O levels, because the layout moved. Under PIE
-        # the address is randomised per run and the gate drops the program.
-        extra_flags: Sequence[str] = ("-w", "-fPIE", "-pie"),
+        extra_flags: Sequence[str] = ("-w",),
         compile_timeout: float = 30.0,
         run_timeout: float = 5.0,
         hang_threshold: float = 20.0,
@@ -302,6 +306,9 @@ class DifferentialOracle:
         jobs: int = 4,
         language: str = "cpp",
         stdin_data: Optional[bytes] = DEFAULT_STDIN,
+        pie: bool = True,
+        warnings_gate: bool = True,
+        nondet_filter: bool = True,
     ) -> None:
         self.compilers = [c for c in compilers if shutil.which(c)]
         self.opt_levels = list(opt_levels)
@@ -318,6 +325,19 @@ class DifferentialOracle:
         self.jobs = max(1, jobs)
         self.language = language
         self.stdin_data = stdin_data
+        # -fPIE/-pie is not a hardening choice here, it is what makes the
+        # determinism gate work. gcc14-g++ on Amazon Linux links non-PIE by
+        # default, so a program that prints a pointer gets a fixed address:
+        # identical across two runs of one binary (the gate sees determinism)
+        # but different across -O levels, because the layout moved. Under PIE
+        # the address is randomised per run and the gate drops the program.
+        # Kept separate from extra_flags: it used to be part of their default,
+        # so every config that set extra_flags (the final experiment's ["-w"])
+        # silently turned PIE off.
+        if pie:
+            self.extra_flags += [f for f in ("-fPIE", "-pie") if f not in self.extra_flags]
+        self.warnings_gate = warnings_gate
+        self.nondet_filter = nondet_filter
         self._seen_signatures: set = set()
         self._uninit_gate_support: Dict[str, bool] = {}
         self.stats: Dict[str, int] = {}
@@ -508,12 +528,31 @@ class DifferentialOracle:
         timed_out = [cfg.name for cfg, proc in runs if proc.timed_out]
         kind = "hang_divergence" if timed_out else "wrong_code"
 
-        # ---- 7. UB gate ----------------------------------------------------
+        # ---- 7. nondeterministic sources (static, cheap) ----------------------
+        if self.nondet_filter:
+            nondet = self._nondet_source_report(source_file, runs)
+            if nondet is not None:
+                return Verdict("nondeterministic", nondet)
+
+        # ---- 8. compiler warnings that mean the program is broken -------------
+        if self.warnings_gate:
+            warned = self._warning_report(ref_cfg.compiler, source_file, prog_opts)
+            if warned is not None:
+                return Verdict("ub", "divergence explained by a compiler warning about the program",
+                               warned[:2000])
+
+        # ---- 9. UB gate ----------------------------------------------------
         if self.sanitize:
-            ub = self._sanitizer_report(ref_cfg.compiler, source_file, workdir, prog_opts)
+            ub, conclusive = self._sanitizer_gate(ref_cfg.compiler, source_file, workdir, prog_opts)
             if ub is not None:
                 return Verdict("ub", "divergence explained by UB in the program",
                                ub[:2000])
+            if not conclusive:
+                # Every sanitized build timed out: no evidence either way. Not
+                # reported as a bug; a timeout used to count as "clean", which
+                # let an out-of-bounds loop through as hang_divergence.
+                return Verdict("inconclusive",
+                               "sanitizer runs timed out at every level; UB cannot be ruled out")
             uninit = self._uninit_report(ref_cfg.compiler, source_file, workdir, prog_opts)
             if uninit is not None:
                 return Verdict("ub", "divergence explained by an uninitialised read",
@@ -540,23 +579,34 @@ class DifferentialOracle:
 
     # -- UB gate ------------------------------------------------------------
 
-    def _sanitizer_report(self, compiler: str, source: str, workdir: str,
-                          prog_opts: Sequence[str] = ()) -> Optional[str]:
-        """Return the sanitizer's complaint, or None if the program looks clean.
+    # Sanitizers for the UB gate. float-cast-overflow is NOT part of GCC's
+    # "undefined" group, and float->int overflow was the largest single class
+    # of false wrong_code reports in the final experiment. pointer-subtract
+    # (with detect_invalid_pointer_pairs=2) catches (p - q) between different
+    # objects, whose value is just the stack layout and changes with -O.
+    # pointer-compare is left out on purpose: std::less / std::map<T*> order
+    # unrelated pointers legitimately and would hide real divergences.
+    SANITIZE_FLAGS = ("-fsanitize=address,undefined,float-cast-overflow,pointer-subtract",
+                      "-fno-sanitize-recover=all")
+    # -O0 first: at -O1 the optimiser can exploit the UB before the check runs
+    # (an out-of-bounds `for (size_t i = 4; i >= 0; --i)` loop becomes an
+    # endless loop that never reaches the faulting load).
+    SANITIZE_LEVELS = ("-O0", "-O1")
 
-        A divergence in a program with undefined behaviour says nothing about
-        the compiler, so anything the sanitizers flag is discarded.
+    def _sanitizer_report(self, compiler: str, source: str, workdir: str,
+                          prog_opts: Sequence[str] = (), opt: str = "-O1") -> Tuple[Optional[str], bool]:
+        """Run one sanitized build at *opt*.
+
+        Returns (complaint or None, conclusive). conclusive is False when the
+        sanitized binary timed out (no evidence either way) or could not be
+        built. A divergence in a program with undefined behaviour says nothing
+        about the compiler, so anything the sanitizers flag is discarded.
         """
-        exe = os.path.join(workdir, "san.out")
-        cfg = _Config(compiler, "-O1")
-        proc = self._compile(
-            source,
-            cfg,
-            exe,
-            extra=[*prog_opts, "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"],
-        )
+        exe = os.path.join(workdir, f"san{opt}.out")
+        proc = self._compile(source, _Config(compiler, opt), exe,
+                             extra=[*prog_opts, "-g", *self.SANITIZE_FLAGS])
         if proc.returncode != 0 or proc.timed_out:
-            return None  # sanitizers unavailable here; fall through to reporting
+            return None, False  # sanitizers unavailable for this program
         # No address-space cap here: ASan reserves terabytes of virtual memory
         # for its shadow at startup and aborts under RLIMIT_AS with a message
         # containing "AddressSanitizer", which the check below would misread
@@ -569,7 +619,8 @@ class DifferentialOracle:
             preexec=_rlimits(None, int(self.sanitize_timeout) + 1),
             env={
                 **os.environ,
-                "ASAN_OPTIONS": f"hard_rss_limit_mb={max(self.mem_limit_mb, 8192)}:detect_leaks=0",
+                "ASAN_OPTIONS": (f"hard_rss_limit_mb={max(self.mem_limit_mb, 8192)}:detect_leaks=0"
+                                 ":detect_invalid_pointer_pairs=2"),
             },
             # Same input as the runs that diverged, or the sanitizer build
             # takes a different path through the program and sees nothing.
@@ -577,8 +628,92 @@ class DifferentialOracle:
         )
         text = run.output
         if re.search(r"runtime error:|AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer", text):
-            return text.strip()
+            return text.strip(), True
+        return None, not run.timed_out
+
+    def _sanitizer_gate(self, compiler: str, source: str, workdir: str,
+                        prog_opts: Sequence[str] = ()) -> Tuple[Optional[str], bool]:
+        """UB gate over SANITIZE_LEVELS: (first complaint or None, conclusive).
+
+        conclusive is True when at least one sanitized build ran to completion
+        without a complaint, or when there are no sanitizers to use at all
+        (then the gate cannot help and the divergence is reported as before).
+        A timed-out run never counts as clean.
+        """
+        any_finished, any_built = False, False
+        for opt in self.SANITIZE_LEVELS:
+            report, conclusive = self._sanitizer_report(compiler, source, workdir, prog_opts, opt)
+            if report is not None:
+                return f"[{opt}] {report}", True
+            any_finished |= conclusive
+            any_built |= conclusive or os.path.exists(os.path.join(workdir, f"san{opt}.out"))
+        return None, any_finished or not any_built
+
+    # -- nondeterministic sources ---------------------------------------------
+
+    # Output that legitimately differs run to run. Two runs of one binary (the
+    # determinism gate) often agree anyway -- a timing rounds to the same
+    # microsecond, random draws all give NaN -- so the source is checked too.
+    _SEED_SOURCES = re.compile(
+        r"\brandom_device\b|\b(?:std::)?time\s*\(\s*(?:NULL|nullptr|0)?\s*\)|\bgetpid\s*\("
+        r"|\bthis_thread::get_id\b")
+    _TIMING_SOURCES = re.compile(
+        r"\b(?:steady_clock|system_clock|high_resolution_clock)\b|\bclock\s*\(\s*\)"
+        r"|\bclock_gettime\b|\bgettimeofday\b")
+    _TIMING_LINE = re.compile(
+        r"(?i)\b(?:time|timing|elapsed|took|duration|ms|us|µs|ns|(?:micro|milli|nano)?seconds?)\b")
+
+    def _nondet_source_report(self, source: str, runs) -> Optional[str]:
+        """Explain a divergence by a nondeterministic source in the program, or None.
+
+        RNG seeded from random_device / time() / getpid(): the output depends
+        on the seed, so the divergence is dropped. Clock-based timing: the
+        lines that look like timings are masked and the outputs compared
+        again -- only if that removes the divergence is it dropped, so a real
+        miscompile elsewhere in a program that also prints a timing survives.
+        """
+        try:
+            with open(source, "r", encoding="utf-8", errors="replace") as f:
+                code = f.read()
+        except OSError:
+            return None
+        m = self._SEED_SOURCES.search(code)
+        if m:
+            return f"output depends on a nondeterministic source ({m.group(0).strip()})"
+        if self._TIMING_SOURCES.search(code):
+            def masked(proc):
+                fp = self._fingerprint(proc)
+                return "\n".join("<TIMING>" if self._TIMING_LINE.search(ln) else ln
+                                 for ln in fp.splitlines())
+            if len({masked(proc) for _cfg, proc in runs}) == 1:
+                return "outputs differ only in lines that print a timing"
         return None
+
+    # -- compiler warnings ------------------------------------------------------
+
+    # Warnings that mean the program itself is broken, so a divergence says
+    # nothing about the compiler. All come from the GCC 12+ front/middle end and
+    # need optimisation (-O2) to see through the code.
+    #   -Wformat=           printf("%d", double) / %zu given an int
+    #   -Wreturn-local-addr, -Wdangling-pointer   pointer to a dead local
+    #   -Wuninitialized     definite uninitialised use, including a member
+    #                       initialised from a later-declared member (a(b))
+    # -Wmaybe-uninitialized is excluded: too many false positives.
+    WARNING_FLAGS = ("-Wformat", "-Wreturn-local-addr", "-Wdangling-pointer", "-Wuninitialized",
+                     "-Wno-maybe-uninitialized")
+    _BAD_WARNING = re.compile(
+        r"warning: .*\[-W(?:format=|return-local-addr|dangling-pointer(?:=\d)?|uninitialized)\]")
+
+    def _warning_report(self, compiler: str, source: str,
+                        prog_opts: Sequence[str] = ()) -> Optional[str]:
+        """Return the offending warnings, or None if the compiler has no complaint."""
+        cmd = [compiler, "-x", "c++" if self.language == "cpp" else "c", f"-std={self.std}", "-O2",
+               *prog_opts, *self.WARNING_FLAGS, "-c", source, "-o", os.devnull]
+        proc = _run(cmd, timeout=self.compile_timeout)
+        if proc.timed_out:
+            return None
+        hits = [ln.strip() for ln in proc.output.splitlines() if self._BAD_WARNING.search(ln)]
+        return "\n".join(hits) if hits else None
 
     def supports_uninit_gate(self, compiler: str) -> bool:
         """Whether *compiler* understands -ftrivial-auto-var-init (GCC 12+).
@@ -641,25 +776,28 @@ class DifferentialOracle:
         if not self.supports_uninit_gate(compiler):
             return None
 
-        fingerprints = {}
-        for mode in ("zero", "pattern"):
-            exe = os.path.join(workdir, f"autoinit_{mode}.out")
-            proc = self._compile(
-                source, _Config(compiler, "-O1"), exe,
-                extra=[*prog_opts, f"-ftrivial-auto-var-init={mode}"],
-            )
-            if proc.returncode != 0 or proc.timed_out:
-                return None  # this program was rejected -- cannot tell
-            fingerprints[mode] = self._fingerprint(self._execute(exe, workdir))
-
-        if fingerprints["zero"] == fingerprints["pattern"]:
-            return None
-        return (
-            "behaviour changes with -ftrivial-auto-var-init, so the program "
-            "reads an uninitialised variable\n"
-            f"--- =zero ---\n{fingerprints['zero'][:700]}\n"
-            f"--- =pattern ---\n{fingerprints['pattern'][:700]}"
-        )
+        # Both levels: at -O1 the optimiser may have removed the read (a member
+        # initialised from a later-declared member printed 0 under both modes
+        # at -O1, but 0 vs -16843010 at -O0).
+        for opt in ("-O0", "-O1"):
+            fingerprints = {}
+            for mode in ("zero", "pattern"):
+                exe = os.path.join(workdir, f"autoinit_{mode}{opt}.out")
+                proc = self._compile(
+                    source, _Config(compiler, opt), exe,
+                    extra=[*prog_opts, f"-ftrivial-auto-var-init={mode}"],
+                )
+                if proc.returncode != 0 or proc.timed_out:
+                    return None  # this program was rejected -- cannot tell
+                fingerprints[mode] = self._fingerprint(self._execute(exe, workdir))
+            if fingerprints["zero"] != fingerprints["pattern"]:
+                return (
+                    f"behaviour changes with -ftrivial-auto-var-init at {opt}, so the program "
+                    "reads an uninitialised variable\n"
+                    f"--- =zero ---\n{fingerprints['zero'][:700]}\n"
+                    f"--- =pattern ---\n{fingerprints['pattern'][:700]}"
+                )
+        return None
 
     # -- artefacts ----------------------------------------------------------
 
@@ -738,6 +876,9 @@ def oracle_from_config(config_dict: Dict, default_compiler: str = "g++") -> Opti
         bug_dir=bug_dir,
         jobs=int(cfg.get("jobs", 4)),
         language=language,
+        pie=bool(cfg.get("pie", True)),
+        warnings_gate=bool(cfg.get("warnings_gate", True)),
+        nondet_filter=bool(cfg.get("nondet_filter", True)),
     )
     if not oracle.available:
         missing = [c for c in compilers if not shutil.which(c)]

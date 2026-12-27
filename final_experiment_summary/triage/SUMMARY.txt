@@ -72,7 +72,8 @@ Compiler Explorer (godbolt.org, x86-64, 2026-12-27), reduced reproducers:
 Per arm: HUF-SAEM 62 reports -> bugs 1 + 2 (SCCP via shared seed, Graphite via targeted seed);
          control 55 reports -> bug 1 only (SCCP, shared seed).
 
-Oracle improvements (would have removed most of the 99):
+Oracle improvements (IMPLEMENTED 2026-12-27, Fuzz4All/huf_saem/oracle.py; replay of all 138
+reports of runs 1-5: real-bug reports 18/18 still reported, false positives 120 -> 17):
   1. add -fsanitize=float-cast-overflow to the UB gate (largest single class, again)
   2. run the UB gate at -O0 as well; treat a sanitized-binary timeout as inconclusive, not clean
   3. reject programs whose -Wall output has -Wformat / -Wuninitialized / -Wreturn-local-addr
