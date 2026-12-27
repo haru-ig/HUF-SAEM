@@ -1,0 +1,61 @@
+Product:   gcc
+Component: tree-optimization
+Version:   13.1.0  (also 14.x, 15.x, 16.x, trunk)
+Keywords:  wrong-code
+Known to work: 11.5.0, 12.5.0
+Known to fail: 13.1.0, 13.4.0, 14.2.0, 14.3.0, 14.4.0, 15.1.0, 15.3.0, 16.1.0, 16.2.0, trunk
+Target:    x86_64-pc-linux-gnu
+
+Summary:
+[13/14/15/16 Regression] wrong code with final value replacement of |= (1 << i) into a wider type at -O1
+
+Description:
+----------------------------------------------------------------------------------
+The following program prints ffffffff at -O1 and above. The correct output is
+ffffffffffffffff.
+
+$ cat t.cc
+#include <cstdio>
+__attribute__((noipa)) unsigned long long f() {
+  unsigned long long r = 1;
+  for (int i = 0; i < 32; ++i) r |= 1 << i;
+  return r;
+}
+int main() { printf("%llx\n", f()); }
+
+$ g++ -std=c++20 -O0 t.cc && ./a.out
+ffffffffffffffff
+$ g++ -std=c++20 -O2 t.cc && ./a.out
+ffffffff
+$ g++ -std=c++20 -O2 -fno-tree-scev-cprop t.cc && ./a.out
+ffffffffffffffff
+
+On the last iteration, 1 << 31 is INT_MIN: well-defined in C++20 and, through CWG1457,
+in C++14/17. Converting it to unsigned long long sign-extends, so it sets bits 31..63
+and the final value is all ones. -fsanitize=undefined reports nothing. The result is
+the same when the conversion is written out explicitly:
+
+  { int v = 1 << i; r |= (unsigned long long)(long long)v; }     // also ffffffff at -O2
+
+The same program is correct with GCC 11.x and 12.x at -O2 (checked 11.5 and 12.1-12.5
+on Compiler Explorer) and with clang -O2. It is wrong with every release from 13.1
+through 16.2 and with current trunk (Compiler Explorer, x86-64).
+
+The sccp dump at -O2 (-fdump-tree-sccp-details) shows final value replacement using a
+constant that has been truncated to 32 bits:
+
+  final value replacement:
+    r_11 = PHI <r_6(3)>
+   with expr: 4294967295
+
+So the bitwise-induction final value appears to be computed in the 32-bit type of
+(1 << i), losing the sign extension that the conversion to unsigned long long adds
+to the iteration where bit 31 is set. The bug needs a constant trip count: a version
+with "i < n" gives the right answer. Writing (int)(1u << i) also gives the right
+answer, so the problem seems specific to how the int shift is matched. I suspect the
+bitwise-induction support in final value replacement added for GCC 13 (cf. PR103462),
+but I have not bisected it.
+
+Found by a fuzzer for C++ compilers (differential testing across -O levels), reduced
+by hand.
+----------------------------------------------------------------------------------

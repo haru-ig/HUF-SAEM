@@ -1,0 +1,69 @@
+Product:   gcc
+Component: tree-optimization
+Version:   14.2.0  (also 11.5 through 16.2 and trunk)
+Keywords:  wrong-code
+Known to fail: 11.5.0, 12.1.0-12.5.0, 13.1.0, 13.4.0, 14.2.0, 14.3.0, 14.4.0, 15.1.0, 15.3.0, 16.1.0, 16.2.0, trunk
+Target:    x86_64-pc-linux-gnu
+
+Summary:
+wrong code with -fgraphite-identity: reduction live-out lost when the inner loop has zero iterations
+
+Description:
+----------------------------------------------------------------------------------
+$ cat t.c
+__attribute__((noipa)) double f(int n, int m, double *a) {
+  double s = 0.0;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < m; ++j)
+      s += a[i * m + j];
+  return s;
+}
+__attribute__((noipa)) void clobber(double x) { (void)x; }
+int main(void) {
+  double a[4] = {1,1,1,1};
+  clobber(42.0);
+  if (f(2, 0, a) != 0.0) __builtin_abort();
+  return 0;
+}
+
+$ gcc -O1 t.c && ./a.out                          # OK
+$ gcc -O1 -fgraphite-identity t.c && ./a.out      # Aborted
+$ gcc -O2 -floop-nest-optimize t.c && ./a.out     # Aborted
+$ gcc -O3 -floop-nest-optimize t.c && ./a.out     # Aborted
+$ gcc -O1 -fgraphite-identity -fno-tree-loop-optimize t.c && ./a.out   # OK
+
+With m == 0 the inner loop never runs, so f must return 0.0. With -O1
+-fgraphite-identity it returns garbage instead: printing f(2, 0, a) gives 3.22526e-319.
+The call to clobber() is not needed; the program aborts without it too. The program
+reads no array elements when m == 0, has no signed overflow, and runs clean under
+-fsanitize=address,undefined. clang -O2 is correct.
+
+Graphite detects the two-loop nest as a single SCoP (-fdump-tree-graphite-details:
+"Loops in SCoP: 1, 2"). The bug happens with -fgraphite-identity alone, so it is in
+Graphite's code generation (isl AST -> GIMPLE), not in a scheduling transform. In
+the -O1 -fgraphite-identity assembly, f returns a register that holds a copy of the
+reduction variable s, but the copy is only made on the path where the inner loop
+executes. When m == 0 the returned value is uninitialised, instead of the initial
+0.0. Excerpt of f (gcc 14.2.1 -O1 -fgraphite-identity):
+
+        pxor    %xmm0, %xmm0          # s = 0.0
+  .L5:  testl   %ebx, %ebx            # m <= 0 ?
+        jle     .L3                   #   -> skip inner loop (and skip the copy below)
+  .L4:  addsd   (%rdi,%rsi,8), %xmm0  # s += a[...]
+        ...
+        jl      .L4
+        movapd  %xmm0, %xmm1          # live-out copy, only on the m > 0 path
+  .L3:  ...                           # outer-loop latch / exit test
+        movapd  %xmm1, %xmm0          # return %xmm1 -> uninitialised if m <= 0
+        ret
+
+In the unreduced original (outer loop over n = 1..5, inner m = 0) the expected 0 came
+out as 7.11455e-322, 10, 20, 30, 40: stale values left in that register.
+
+Fails on every version I tried: GCC 11.5, 12.1-12.5, 13.1, 13.4, 14.2-14.4, 15.1, 15.3,
+16.1, 16.2 and trunk (Compiler Explorer, x86-64; also locally with 14.2.1 and 11.5).
+So it is not a recent regression. Plain -O1/-O2/-O3 without Graphite is correct.
+
+Found by a fuzzer for C++ compilers (differential testing across -O levels; the input
+was compiled with -funroll-loops -floop-nest-optimize -Og), reduced by hand.
+----------------------------------------------------------------------------------
