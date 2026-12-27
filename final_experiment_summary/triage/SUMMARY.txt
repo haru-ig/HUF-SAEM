@@ -1,0 +1,78 @@
+Triage of the oracle's reports, final-experiment runs 2-5 (run 1 = first-time v2, triaged in
+experiments/first_time_v2/triage/SUMMARY.txt: 21 reports, 0 bugs), 2026-12-27.
+Tool: experiments/final/triage.py -> triage.jsonl / triage_table.txt (automatic checks), then
+manual reading of every report the automatic checks could not explain (24 families, 54 reports).
+
+117 reports = 115 wrong_code + 2 hang_divergence (HUF-SAEM 61 + 1, control 54 + 1).
+
+RESULT: 2 distinct GCC wrong-code bugs (18 reports); 99 reports are program problems.
+
+=== BUG 1: SCCP final value replacement drops a sign extension (GCC 14 regression) ==========
+  sccp_bug/reduced.cpp:
+      unsigned long long r = 1;  for (int i = 0; i < 32; ++i) r |= 1 << i;   // noipa function
+  expected ffffffffffffffff (1<<31 == INT_MIN is defined since C++20, and since C++14 via
+  CWG1457; int -> unsigned long long sign-extends). Same result with the conversion spelled out
+  explicitly (int v = 1 << i; r |= (unsigned long long)(long long)v).
+    gcc14-g++ 14.2.1 -O0                          ffffffffffffffff
+    gcc14-g++ 14.2.1 -O1 / -O2 / -O3              ffffffff          <- wrong
+    gcc14-g++ -O2 -fno-tree-scev-cprop            ffffffffffffffff
+    g++ 11.5 -O2, clang 15 -O2                    ffffffffffffffff
+    UBSan (-fsanitize=undefined)                  clean
+  sccp dump: "final value replacement: r_11 = PHI <r_6(3)>" with a 32-bit constant; only for a
+  constant trip count; (int)(1u<<i) is not miscompiled. Likely the bitwise-induction final-value
+  code (added after GCC 11, cf. PR 103462).
+  Reports: 15, all run 2, family breadth_0824 (HUF-SAEM 3, control 12). Root = plain breadth
+  seed shared by both arms (step0_breadth/breadth/824.fuzz) -> credit: diverse step-0
+  generation + oracle, NOT specific to HUF-SAEM's targeted seeds.
+
+=== BUG 2: Graphite loses a reduction's live-out on a zero-trip inner loop ====================
+  graphite_bug/reduced.c:
+      double s = 0; for (i < n) for (j < m) s += a[i*m+j]; return s;    called with n=2, m=0
+  expected 0.0.
+    gcc14-gcc 14.2.1 -O0/-O1/-O2/-O3              0                 (passes)
+    gcc14-gcc -O1 -fgraphite-identity             garbage -> abort  <- wrong
+    gcc14-gcc -O2/-O3 -floop-nest-optimize        abort             <- wrong
+    gcc 11.5 -O1 -fgraphite-identity              abort             (long-standing)
+    -O1 -fgraphite-identity -fno-tree-loop-optimize, clang -O2, ASan+UBSan -O0: pass
+  Asm: the returned register is only set on the m>0 path. Fires with the identity transform,
+  so it is Graphite's code generation (isl AST -> GIMPLE), not a scheduling transform.
+  Graphite is off by default -> only reachable with -floop-nest-optimize / -fgraphite-*.
+  Reports: 3 (run 3 HUF-SAEM 5712, 5713, 5714), family t3b86ea5b850 = a HUF-SAEM TARGETED seed
+  (target fn:gimple-loop-jam.cc:504; option-aware hint added -floop-nest-optimize).
+  -> found only by HUF-SAEM; the control arm never enables Graphite.
+
+Bugzilla: a web search (2026-12-27) found no matching report for either, not conclusive.
+Not yet tested on GCC 14.3 / 15 / trunk (none installed here).
+
+=== the 99 non-bugs =================================================================
+  UB caught by our sanitizers (oracle's -O1 ASan+UBSan missed it)              35
+     float->int/char overflow (float-cast-overflow, not in GCC's "undefined") ~27,
+     out-of-bounds / stack-buffer-underflow, stack overflow, container index
+     incl. both hang_divergence reports (run 3, root step0_0488, both arms): for (size_t i = 4;
+     i >= 0; --i) reads coefficients[SIZE_MAX]; -O0 segfaults, -O1+ loops forever. ASan at -O0
+     catches it; the oracle's ASan build at -O1 itself hangs, and a timeout is not treated as UB.
+  member used before construction (gen(rd()) with rd declared later, a(b))      5
+  pointer subtraction between different objects ((p-q)-(p-r)) -> stack layout   14
+  uninitialised read (field never written; sanitizers miss it)                    2
+  indeterminate values: struct padding bytes, asm "=m" never written,             9
+     printf %d/%zu type mismatch, dangling pointer to a returned local VLA
+  __builtin_object_size: "unknown" at -O0, known once inlined (documented)        2
+  glibc libm vs compile-time MPFR folding (tanf(pi/2) etc.)                     11
+  nondeterministic (chrono timing, random_device seeding, %p addresses,         20
+     memory-dependent new of 2^31 elements; incl. 4 not reproducible)
+  strict-aliasing violation (agrees with -fno-strict-aliasing; auto only)          1
+  (libm and strict-aliasing counts: auto-classified by a latitude flag, 8 not read by hand)
+
+Per arm: HUF-SAEM 62 reports -> bugs 1 + 2 (SCCP via shared seed, Graphite via targeted seed);
+         control 55 reports -> bug 1 only (SCCP, shared seed).
+
+Oracle improvements (would have removed most of the 99):
+  1. add -fsanitize=float-cast-overflow to the UB gate (largest single class, again)
+  2. run the UB gate at -O0 as well; treat a sanitized-binary timeout as inconclusive, not clean
+  3. reject programs whose -Wall output has -Wformat / -Wuninitialized / -Wreturn-local-addr
+  4. ASan pointer-pair checks (-fsanitize=pointer-subtract,pointer-compare,
+     ASAN_OPTIONS=detect_invalid_pointer_pairs=2) for cross-object pointer arithmetic
+  5. static filter for nondeterministic sources (chrono/clock, random_device, time(), %p)
+  6. run the auto-var-init gate at -O0 too (member-init-order reads)
+Known glitch in triage.py: the _GLIBCXX_DEBUG check matches any stderr line with "error"
+(3 random_device crashes were counted as sanitizer hits; reclassified above by hand).

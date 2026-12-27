@@ -1,0 +1,118 @@
+run arm      kind  input      root_seed      div groups                     nondet  san O0/O2/dbg/orc  agree with                     clang O0/O2
+2   hufsaem  wrong 8384.fuzz  breadth_0136   T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+2   hufsaem  wrong 1401.fuzz  breadth_0901   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   hufsaem  wrong 8570.fuzz  tf59aa7dcd43   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/own
+2   hufsaem  wrong 8571.fuzz  tf59aa7dcd43   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/own
+2   hufsaem  wrong 8569.fuzz  tf59aa7dcd43   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/own
+2   hufsaem  wrong 1529.fuzz  t3f98c514758   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+2   hufsaem  wrong 636.fuzz   breadth_0136   T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+2   hufsaem  wrong 8572.fuzz  tf59aa7dcd43   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/own
+2   hufsaem  wrong 8762.fuzz  t501380e65a1   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -fno-strict-aliasing           -O0,-O1/-O0,-O1
+2   hufsaem  wrong 9514.fuzz  tc844d10cfcc   T   -O0,-O1 | -O2,-O3          -       -/-/Y/-            -                              -O0,-O1/-O0,-O1
+2   hufsaem  wrong 4285.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   hufsaem  wrong 7229.fuzz  t0977afa0a1f   T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+2   hufsaem  wrong 1377.fuzz  breadth_0877   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   hufsaem  wrong 8573.fuzz  tf59aa7dcd43   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/own
+2   hufsaem  wrong 1324.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   hufsaem  wrong 302.fuzz   step0_0302     T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O1,-O2,-O3
+2   hufsaem  wrong 8383.fuzz  breadth_0136   T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+2   hufsaem  wrong 4286.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   hufsaem  wrong 5590.fuzz  breadth_0901   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   hufsaem  wrong 1462.fuzz  breadth_0962   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   hufsaem  wrong 2385.fuzz  t9f51912311a   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   hufsaem  wrong 1716.fuzz  tf59aa7dcd43   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/own
+2   control  wrong 3510.fuzz  step0_0243     T   -O0,-O1,-O2 | -O3          -       -/-/-/-            -                              -O0,-O1,-O2/own
+2   control  wrong 1401.fuzz  breadth_0901   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   control  wrong 5849.fuzz  ctlextra_0246  T   -O0 | -O1 | -O2 | -O3      -O2     -/-/-/-            -                              -O1/-O3
+2   control  wrong 4008.fuzz  breadth_0090   T   -O0 | -O1,-O2 | -O3        -O0,-O2 -/-/-/-            -                              build-fail/build-fail
+2   control  wrong 7542.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 8842.fuzz  breadth_0757   T   -O0,-O1 | -O2,-O3          -       -/-/Y/-            -fno-strict-aliasing           -O0,-O1/-O0,-O1
+2   control  wrong 2468.fuzz  breadth_0283   T   -O0 | -O1 | -O2 | -O3      -O0,-O2 -/-/-/-            -                              own/own
+2   control  wrong 3509.fuzz  step0_0243     T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/-O2,-O3
+2   control  wrong 4777.fuzz  breadth_0467   T   -O0,-O2,-O3 | -O1          -O0,-O2 -/-/-/-            -                              build-fail/build-fail
+2   control  wrong 6834.fuzz  breadth_0850   T   -O0 | -O1 | -O2 | -O3      -       Y/Y/-/-            -                              own/own
+2   control  wrong 4213.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 636.fuzz   breadth_0136   T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+2   control  wrong 8250.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 4214.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              build-fail/build-fail
+2   control  wrong 4215.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 4779.fuzz  breadth_0467   T   -O0,-O2,-O3 | -O1          -O0,-O2 -/-/-/-            -fno-strict-aliasing           -O0,-O2,-O3/-O1
+2   control  wrong 2260.fuzz  breadth_0366   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -                              -O0/own
+2   control  wrong 5706.fuzz  breadth_0687   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -fno-builtin                   -O0/-O0
+2   control  wrong 9885.fuzz  ctlextra_0359  T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -fno-builtin                   -O0/-O0
+2   control  wrong 4011.fuzz  breadth_0090   T   -O0 | -O1 | -O2 | -O3      -O0,-O2 -/-/-/-            -                              own/own
+2   control  wrong 7539.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 1377.fuzz  breadth_0877   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   control  wrong 4212.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 8247.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 4211.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 1324.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 302.fuzz   step0_0302     T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O1,-O2,-O3
+2   control  wrong 7540.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 1462.fuzz  breadth_0962   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+2   control  wrong 7541.fuzz  breadth_0824   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+2   control  wrong 2467.fuzz  breadth_0283   T   -O0 | -O1 | -O2 | -O3      -       -/-/-/-            -                              own/own
+2   control  wrong 1746.fuzz  ctlextra_0246  T   -O0 | -O1 | -O2 | -O3      -O0     -/-/-/-            -                              own/own
+3   hufsaem  wrong 1967.fuzz  t32461b5b764   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O1,-O2,-O3
+3   hufsaem  wrong 5714.fuzz  t3b86ea5b850   T   -O0,-O1,-O2 | -O3          -       -/-/-/-            -fwrapv                        build-fail/build-fail
+3   hufsaem  wrong 5712.fuzz  t3b86ea5b850   T   -O0,-O2 | -O1,-O3          -       -/-/-/-            -                              build-fail/build-fail
+3   hufsaem  wrong 4756.fuzz  breadth_0288   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              own/-O2,-O3
+3   hufsaem  wrong 4429.fuzz  breadth_0529   F   -O0,-O1,-O2,-O3            -       -/-/-/-            -fwrapv,-fno-strict-aliasing,-fno-aggressive-loop-optimizations,-ffp-contract=off,-fno-builtin -O0,-O1,-O2,-O3/-O0,-O1,-O2,-O3
+3   hufsaem  wrong 8872.fuzz  t51de62fc92d   T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+3   hufsaem  wrong 6575.fuzz  breadth_0595   T   -O0 | -O1 | -O2,-O3        -       -/-/-/-            -                              -O2,-O3/-O2,-O3
+3   hufsaem  wrong 9681.fuzz  ta5295aaf0d5   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+3   hufsaem  wrong 5713.fuzz  t3b86ea5b850   T   -O0,-O2 | -O1,-O3          -       -/-/-/-            -                              build-fail/build-fail
+3   hufsaem  wrong 1981.fuzz  ta5295aaf0d5   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+3   hufsaem  wrong 8800.fuzz  breadth_0181   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+3   hufsaem  wrong 9682.fuzz  ta5295aaf0d5   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+3   hufsaem  wrong 9678.fuzz  ta5295aaf0d5   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+3   hufsaem  hang_ 7736.fuzz  step0_0488     T   -O0 | -O1,-O2,-O3          -       Y/-/Y/t            -                              -O0/own
+3   control  wrong 5337.fuzz  ctlextra_0482  T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -fno-builtin                   -O0/-O0
+3   control  wrong 5674.fuzz  ctlextra_0127  F   -O0,-O1,-O2,-O3            -O2     -/-/-/-            -fno-strict-aliasing,-ffp-contract=off build-fail/build-fail
+3   control  wrong 1050.fuzz  breadth_0550   T   -O0,-O1,-O3 | -O2          -O0,-O2 -/-/-/-            -fno-strict-aliasing,-fno-builtin -O2/-O2
+3   control  wrong 1572.fuzz  ctlextra_0072  F   -O0,-O1,-O2,-O3            -       -/-/-/-            -                              own/-O0,-O1,-O2,-O3
+3   control  wrong 4296.fuzz  ctlextra_0204  T   -O0,-O3 | -O1,-O2          -       -/-/-/-            -                              own/-O0,-O3
+3   control  wrong 1711.fuzz  ctlextra_0211  T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O1,-O2,-O3
+3   control  wrong 1704.fuzz  ctlextra_0204  T   -O0,-O1,-O2 | -O3          -O2     -/-/-/-            -fwrapv                        -O0,-O1,-O2/-O0,-O1,-O2
+3   control  hang_ 2091.fuzz  step0_0488     T   -O0 | -O1,-O2,-O3          -       Y/-/Y/t            -                              -O0/own
+4   hufsaem  wrong 4871.fuzz  tcf93ad70ad1   F   -O0,-O1,-O2,-O3            -       -/-/-/-            -fwrapv,-fno-strict-aliasing,-fno-aggressive-loop-optimizations,-ffp-contract=off,-fno-builtin -O0,-O1,-O2,-O3/-O0,-O1,-O2,-O3
+4   hufsaem  wrong 4241.fuzz  te7169891eb4   T   -O0,-O1 | -O2,-O3          -       -/-/Y/-            -                              -O0,-O1/-O0,-O1
+4   hufsaem  wrong 57.fuzz    step0_0057     T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+4   hufsaem  wrong 4058.fuzz  breadth_0287   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+4   hufsaem  wrong 4387.fuzz  tbf22977e870   T   -O0 | -O1 | -O2 | -O3      -O0,-O2 -/-/-/-            -                              own/own
+4   hufsaem  wrong 7532.fuzz  tbf22977e870   T   -O0,-O3 | -O1,-O2          -       -/-/-/-            -                              -O1,-O2/-O1,-O2
+4   hufsaem  wrong 8200.fuzz  breadth_0529   T   -O0,-O2 | -O1 | -O3        -O2     -/-/-/-            -fno-builtin                   -O0,-O2/-O0,-O2
+4   hufsaem  wrong 8131.fuzz  tbf22977e870   T   -O0,-O1,-O2 | -O3          -       -/-/Y/-            -                              -O0,-O1,-O2/-O0,-O1,-O2
+4   control  wrong 5297.fuzz  step0_0302     T   -O0 | -O1 | -O2,-O3        -       -/-/Y/-            -                              -O2,-O3/-O2,-O3
+4   control  wrong 57.fuzz    step0_0057     T   -O0 | -O1,-O2,-O3          -       Y/Y/-/-            -fno-builtin                   -O0/own
+4   control  wrong 4139.fuzz  breadth_0287   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+4   control  wrong 6260.fuzz  breadth_0548   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+4   control  wrong 6731.fuzz  ctlextra_0399  T   -O0 | -O1,-O2,-O3          -       Y/-/-/Y            -                              build-fail/build-fail
+5   hufsaem  wrong 302.fuzz   step0_0302     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   hufsaem  wrong 7009.fuzz  t415b7c93838   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/-O0,-O1
+5   hufsaem  wrong 4290.fuzz  td0ed02fec8d   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              own/own
+5   hufsaem  wrong 1729.fuzz  t415b7c93838   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/-O0,-O1
+5   hufsaem  wrong 9352.fuzz  breadth_0090   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -fno-builtin                   -O0/-O0
+5   hufsaem  wrong 193.fuzz   step0_0193     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   hufsaem  wrong 175.fuzz   step0_0175     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   hufsaem  wrong 7749.fuzz  t064a5432da1   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              build-fail/build-fail
+5   hufsaem  wrong 1972.fuzz  ta3c84f4c9d6   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/-O2,-O3
+5   hufsaem  wrong 1953.fuzz  taafc8414ec1   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -fno-builtin                   own/own
+5   hufsaem  wrong 4288.fuzz  td0ed02fec8d   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+5   hufsaem  wrong 1695.fuzz  tba38dc96f7e   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+5   hufsaem  wrong 9351.fuzz  breadth_0090   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -fno-builtin                   -O0/-O0
+5   hufsaem  wrong 7763.fuzz  step0_0302     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   hufsaem  wrong 1745.fuzz  tc945d24e5bf   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+5   hufsaem  wrong 1726.fuzz  td0ed02fec8d   T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
+5   hufsaem  wrong 7008.fuzz  t415b7c93838   T   -O0,-O1 | -O2,-O3          -       -/-/-/-            -                              -O0,-O1/-O0,-O1
+5   hufsaem  wrong 9353.fuzz  breadth_0090   T   -O0 | -O1 | -O2,-O3        -       -/-/-/-            -fno-builtin                   -O0/-O0
+5   control  wrong 4593.fuzz  step0_0348     T   -O0,-O1 | -O2 | -O3        -O0,-O2 Y/Y/Y/Y            -                              -O0,-O1/own
+5   control  wrong 302.fuzz   step0_0302     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 4787.fuzz  step0_0193     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 193.fuzz   step0_0193     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 175.fuzz   step0_0175     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 4788.fuzz  step0_0193     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 4784.fuzz  step0_0193     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 4785.fuzz  step0_0193     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 7737.fuzz  step0_0302     T   -O0,-O1,-O2 | -O3          -       Y/Y/-/-            -fno-builtin                   -O0,-O1,-O2/own
+5   control  wrong 5352.fuzz  ctlextra_0395  T   -O0 | -O1,-O2,-O3          -       -/-/-/-            -                              -O0/-O0
