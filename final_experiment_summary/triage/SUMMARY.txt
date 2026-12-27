@@ -42,7 +42,13 @@ RESULT: 2 distinct GCC wrong-code bugs (18 reports); 99 reports are program prob
   -> found only by HUF-SAEM; the control arm never enables Graphite.
 
 Bugzilla: a web search (2026-12-27) found no matching report for either, not conclusive.
-Not yet tested on GCC 14.3 / 15 / trunk (none installed here).
+Compiler Explorer (godbolt.org, x86-64, 2026-12-27), reduced reproducers:
+  SCCP     -O2: correct in 11.5, 12.1-12.5; WRONG in 13.1, 13.4, 14.2-14.4, 15.1, 15.3, 16.1,
+           16.2 and trunk  -> regression introduced in GCC 13, still unfixed.
+           -O0 correct everywhere.
+  Graphite -O1 -fgraphite-identity and -O2 -floop-nest-optimize: abort in every version tested
+           (11.5, 12.1-12.5, 13.x, 14.x, 15.x, 16.x, trunk); plain -O1 passes everywhere
+           -> long-standing, still unfixed.
 
 === the 99 non-bugs =================================================================
   UB caught by our sanitizers (oracle's -O1 ASan+UBSan missed it)              35
