@@ -127,8 +127,11 @@ def a12(x: List[float], y: List[float]) -> float:
 
 def mann_whitney_p(x: List[float], y: List[float]) -> float:
     from scipy.stats import mannwhitneyu
+    from scipy.stats import PermutationMethod
+    # exact permutation distribution of U (all C(10,5)=252 splits for n=5): exact
+    # also with ties, where method="exact" does not apply and "asymptotic" is poor
     return float(mannwhitneyu(x, y, alternative="two-sided",
-                              method="exact" if len(set(x + y)) == len(x + y) else "asymptotic").pvalue)
+                              method=PermutationMethod(n_resamples=10**6)).pvalue)
 
 
 def fmt(v: float) -> str:

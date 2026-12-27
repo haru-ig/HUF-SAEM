@@ -1,0 +1,25 @@
+FINAL EXPERIMENT SUMMARY — runs used: [1, 2, 3, 4, 5]
+n = 5 per arm. A12 = P(HUF-SAEM > control), 0.5 = no difference; p = Mann-Whitney U, two-sided
+
+metric                           HUF-SAEM median [min-max]    Control median [min-max]         diff    A12        p
+-------------------------------------------------------------------------------------------------------------------
+lines, own options (%)           42.12 [41.92-42.38]          37.78 [37.68-38.04]             +4.34   1.00   0.0079
+branches, own options (%)        28.42 [28.29-28.57]          25.75 [25.73-25.93]             +2.67   1.00   0.0079
+lines, plain -O2 (%)             36.9 [36.73-36.93]           34.6 [34.55-34.84]              +2.30   1.00   0.0079
+branches, plain -O2 (%)          25.09 [24.96-25.14]          23.57 [23.53-23.79]             +1.52   1.00   0.0079
+lines at 14.1 h (%)              42.1 [41.87-42.32]           37.6 [37.36-37.6]               +4.50   1.00   0.0079
+branches at 14.1 h (%)           28.4 [28.27-28.52]           25.6 [25.5-25.7]                +2.80   1.00   0.0079
+match.pd rules, own options      568 [562-570]                262 [245-273]                 +306.00   1.00   0.0079
+match.pd rules, -O2              491 [490-498]                251 [237-258]                 +240.00   1.00   0.0079
+inputs                           10001 [10000-10003]          10004 [10000-10004]             -3.00   0.24   0.2143
+hours to finish                  14.7 [14.12-14.97]           17.47 [16.62-17.77]             -2.77   0.00   0.0079
+wrong_code reports               13 [7-22]                    10 [5-32]                       +3.00   0.58   0.7302
+
+Note: with n = 5 per arm the smallest possible two-sided exact p is 0.0079 (every HUF-SAEM run above every control run, A12 = 1.0).
+
+per run (own-options lines %):
+  run 1: HUF-SAEM 42.08  control 38.04  diff +4.04
+  run 2: HUF-SAEM 42.16  control 37.68  diff +4.48
+  run 3: HUF-SAEM 42.38  control 37.78  diff +4.60
+  run 4: HUF-SAEM 41.92  control 37.68  diff +4.24
+  run 5: HUF-SAEM 42.12  control 37.87  diff +4.25
