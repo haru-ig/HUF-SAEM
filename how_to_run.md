@@ -1,296 +1,472 @@
 # How to Run HUF-SAEM
 
-## Original Fuzz4All command
+This file is the command and configuration reference. `README.md` explains what the
+fuzzer is, how the pipeline works, and the final-experiment results. `CLAUDE.md` has
+the full environment setup.
 
-```bash
-python Fuzz4All/fuzz.py --config {config_file.yaml} main_with_config \
-    --folder outputs/fuzzing_outputs \
-    --batch_size {batch_size} \
-    --model_name {model_name} \
-    --target {target_name}
-```
-
-## HUF-SAEM command
-
-The command is identical. The only difference is that you pass a config file that contains a `huf_saem:` block with the phases you want enabled.
-
-```bash
-python Fuzz4All/fuzz.py --config config/cpp_huf_saem.yaml main_with_config \
-    --folder outputs/huf_saem_outputs \
-    --batch_size {batch_size} \
-    --model_name {model_name} \
-    --target {target_name}
-```
-
-A ready-to-use template config is provided at `config/cpp_huf_saem.yaml`.
+Contents:
+1. Prerequisites
+2. The fuzzing command
+3. Running the whole pipeline (final-experiment driver)
+4. Running the steps by hand
+5. Configuration reference: `diverse_generation`, Phase 2 mutation and options, oracle
+6. Measuring coverage
+7. Combining runs and triaging reports
+8. Other phases (not part of the evaluated configuration)
 
 ---
 
-## Enabling phases
-
-Open `config/cpp_huf_saem.yaml` (or a copy of it) and set `enabled: true` under whichever phases you want:
-
-```yaml
-huf_saem:
-  phase1:
-    enabled: true          # Source-Aware Autoprompting
-    source_dir: /path/to/llvm/lib/Transforms
-
-  phase2:
-    enabled: true          # Regression-seeded mutation (see "Phase 2" below)
-    mode: regression_seeds
-    seed_manifest: experiments/phase2_regression_seeds/manifest.jsonl
-    seed_dir: experiments/phase2_regression_seeds/seeds
-    mutate_ratio: 0.5
-
-  phase3:
-    enabled: true          # Cloze-Masked Evolutionary Seed Preservation
-    cloze_threshold: 0.30
-
-  phase4:
-    enabled: true          # Constraint-Solving Feedback Loop
-    solver_interval: 100
-```
-
-Phases not listed (or with `enabled: false`) are skipped — the fuzzer runs exactly as vanilla Fuzz4All.
-
-### Phase 2: regression-seeded mutation
-
-`mode: regression_seeds` feeds GCC's own regression tests (`gcc/testsuite/g++.dg`
-`pr*.C` + `torture/`) to the compiler first, then has the generation LLM mutate
-seeds and earlier mutants that compiled. Build the seed set once (needs the GCC
-source clone from setup step 5 and `gcc14-g++`; ~1 h on 8 cores):
+## 1. Prerequisites
 
 ```bash
-python experiments/phase2_regression_seeds/extract_seeds.py -j 8
-# -> experiments/phase2_regression_seeds/{manifest.jsonl, seeds/, SUMMARY.txt}
+source /opt/pytorch/bin/activate                    # Python env of the AWS DL AMI
+pip install -r requirements.txt && pip install -e .
+sudo dnf install -y gcc gcc-c++ gcc14 gcc14-c++ clang lcov
+sudo dnf install -y libasan8 libubsan               # sanitizer runtimes for gcc14-g++ (oracle UB gate)
+ollama pull deepseek-coder-v2                       # generation / mutation LLM
+export OPENAI_API_KEY=sk-...                        # GPT-4o: hints (steps 2-3)
 ```
 
-Then run the Phase-2-only ablation arm:
+Steps 0–4 and all coverage measurements also need the **coverage-instrumented GCC**.
+`README.md` gives the build commands. The scripts expect these paths:
 
-```bash
-python Fuzz4All/fuzz.py --config config/cpp_huf_saem_phase2_regression_10k.yaml main_with_config \
-    --folder outputs/huf_saem_phase2_regression_10k_run1 \
-    --batch_size 5 --model_name ollama/deepseek-coder-v2 --target g++
-```
+| Path | What |
+|---|---|
+| `/home/ec2-user/gcc-cov/bin/g++` | instrumented compiler (GCC 14.3.1, `--enable-coverage=opt`) |
+| `/home/ec2-user/gcc-cov-build` | build tree; its `.gcda` counters are reset and read |
+| `/home/ec2-user/gcc-cov-src` | source tree; match.pd and the tree-sitter targets are read from here |
 
-Each run folder gets `phase2_provenance.jsonl` (per output: seed or mutant,
-operator, parent, similarity to parent, validation result) and
-`phase2_stats.json` (operator validity, near-copies dropped, pool size).
-Seeds that already crash or miscompile the screening compiler (bugs fixed
-upstream after GCC 14.2) are excluded by default (`exclude_known_bugs`).
-
-The old bug-report regex mutators remain available as
-`mode: bug_report_mutators`, which is also the default when `mode` is absent,
-so earlier configs reproduce unchanged.
+`gcc14-g++` (14.2.1 on Amazon Linux 2023) is the compiler under test: the oracle and
+the seed checks use it.
 
 ---
 
-## Prerequisites
+## 2. The fuzzing command
 
-Install the additional HUF-SAEM dependencies:
-
-```bash
-pip install tree-sitter>=0.21.0 tree-sitter-languages>=1.10.0 \
-            chromadb>=0.4.24 sentence-transformers>=2.6.0 PyGithub>=2.1.1
-```
-
-Or install everything at once:
+Every campaign, whether HUF-SAEM, control or vanilla Fuzz4All, uses the same
+command. The config file decides what runs.
 
 ```bash
-pip install -r requirements.txt
-```
-
-Set your OpenAI API key (required for phases 1, 2, 3, and 4 — all use GPT-4o):
-
-```bash
-export OPENAI_API_KEY=sk-...
-```
-
-For Phase 2 GitHub ingestion (optional):
-
-```bash
-export GITHUB_TOKEN=ghp_...
-```
-
-For Phase 4 coverage on C/C++ targets, ensure `gcc` and `gcov` are installed:
-
-```bash
-gcc --version && gcov --version
-```
-
----
-
-## Example: run all 4 phases on a C++ target
-
-```bash
-python Fuzz4All/fuzz.py --config config/cpp_huf_saem.yaml main_with_config \
-    --folder outputs/cpp_huf_saem \
-    --batch_size 5 \
-    --model_name ollama/deepseek-coder-v2 \
-    --target cpp
-```
-
-## Example: run vanilla Fuzz4All (no HUF-SAEM phases)
-
-Any existing config without a `huf_saem:` block runs exactly as before:
-
-```bash
-python Fuzz4All/fuzz.py --config config/full_run/cpp_23.yaml main_with_config \
-    --folder outputs/full_run/cpp \
-    --batch_size 30 \
-    --model_name bigcode/starcoderbase \
-    --target cpp
-```
-
----
-
-## Bug oracle (Tier 1)
-
-By default a generated program is judged by a single compile at the default
-optimisation level. That can only ever reveal a compiler crash, and only when
-the compiler's exit status happens to be unusual — so wrong-code bugs are
-invisible and ICEs are filed as ordinary compile errors.
-
-Two things change that:
-
-**Crash detection is always on.** The compiler's own output is scanned for an
-internal compiler error, a signal death, or a compile hang, regardless of exit
-status (GCC exits 1 on a typical ICE — the same status as a syntax error).
-Hits are logged as `has potential error!` in `log.txt`. This never changes
-what is generated, so coverage and input counts stay comparable with earlier
-runs. It does change classification: an ICE that used to be counted as an
-ordinary compile failure is now counted as a potential error, so error/failure
-counts are not directly comparable with runs made before this change.
-
-**Differential execution is opt-in** via an `oracle:` block:
-
-```yaml
-oracle:
-  enabled: true
-  mode: differential          # or compile_only for crash detection alone
-  compilers: [g++]            # add clang++ for an independent reference (2x cost)
-  opt_levels: ["-O0", "-O1", "-O2", "-O3"]
-  std: c++23
-  sanitize: true              # discard divergences caused by UB in the program
-  run_timeout: 5
-  bug_dir: null               # defaults to <output_folder>/bugs_found
-```
-
-Each program is compiled under every (compiler, -O level) pair, every binary is
-run against a **fixed deterministic input stream**, and stdout + exit status are
-compared. Feeding real input matters: with stdin closed, `int n; std::cin >> n;`
-leaves `n` holding stack garbage that differs per `-O` level, and the oracle
-reports the program's own undefined behaviour as a miscompilation. On
-`outputs/huf_saem_baseline_10k` that one change took the first 420 programs from
-16 candidates to 0. `--empty-stdin` restores the old behaviour.
-
-A divergence is a miscompilation candidate. Before anything is reported it must
-survive three gates:
-
-1. **determinism** — the reference binary is run twice; a program that prints
-   an address or a timestamp is dropped. Programs are built `-fPIE -pie` for
-   this reason, not for hardening: `gcc14-g++` links non-PIE by default here,
-   which pins a string literal's address at link time, so a program printing
-   that pointer looks perfectly deterministic to the gate while still
-   differing across `-O` levels. Under PIE, ASLR moves it between runs and
-   the gate sees it;
-2. **UB** — the program is rebuilt with ASan+UBSan and run; if the sanitizers
-   complain, the divergence is the program's fault, not the compiler's;
-3. **uninitialised reads** — the program is built twice more, with
-   `-ftrivial-auto-var-init=zero` and `=pattern`. These differ only in what an
-   uninitialised local starts out holding, so a behaviour change means the
-   program read one. ASan and UBSan cannot see this (that is MemorySanitizer,
-   which needs clang and an instrumented libstdc++), and it is the single most
-   common false positive on LLM-generated corpora. Needs GCC 12+; on an older
-   compiler the gate cannot run and the oracle says so loudly at startup.
-
-   This gate is a backstop, not the primary defence, and it has a known hole:
-   it compares two fixed sentinels, so a program guarded by `if (n <= 0)`
-   behaves identically under both (`zero` gives 0, `pattern` gives a negative
-   int) and passes while the real builds still diverge. The fixed stdin stream
-   is what actually removes this class; the sentinel check only catches
-   uninitialised locals that no input would have defined.
-
-### Setup the gates depend on
-
-GCC ships the `-fsanitize` driver flags but not the runtime libraries. Without
-them the sanitizer build compiles fine and then dies at load with
-`error while loading shared libraries: libasan.so.N` — which looks to the gate
-like a program with no UB, so **every** divergence gets reported. Install the
-runtime matching the compiler you fuzz:
-
-```bash
-sudo dnf install -y libasan libubsan   # for g++ 11 (libasan.so.6)
-sudo dnf install -y libasan8           # for gcc14-g++ (libasan.so.8)
-```
-
-`tools/run_oracle.py` defaults to `gcc14-g++`: GCC 11 is in deep maintenance,
-so a miscompile found there is likely already fixed upstream, and the
-uninitialised-read gate needs a GCC 12+ flag.
-
-Findings land in `<bug_dir>/<kind>/<hash>/` as `program.cpp`, `report.txt` and
-`report.json`. Kinds: `ice`, `compiler_signal`, `compile_hang`, `wrong_code`,
-`hang_divergence`, `reject_divergence`.
-
-### Benign divergences the gates cannot catch
-
-The gates above remove divergences that are *defects* — in the program
-(an indeterminate read) or in the harness (a dead sanitizer, a non-PIE
-binary). They cannot remove divergences that are **conforming**: where the
-standard permits more than one answer and `-O0` and `-O2` each pick a
-different one. No sanitizer or build flag distinguishes these from a real
-miscompilation, so they have to be recognised during triage.
-
-The one seen on these corpora:
-
-**Unspecified return magnitudes.** `strcmp("Hello", "World")` returns `-15`
-at `-O0` (glibc, the byte difference) and `-1` at `-O1` and above (GCC folds
-it to the sign). C11 §7.24.4.2 promises only a value greater than, equal to
-or less than zero, so both are correct. The same applies to `memcmp` and
-`strncmp`. `-fno-builtin-strcmp` suppresses it but also disables the
-constant-folding a compiler fuzzer wants to exercise, so don't.
-
-Others to expect in this family: iteration order of unordered containers,
-the relative order of equal elements under `std::sort`, and floating-point
-results that differ with contraction or reassociation.
-
-A candidate is only interesting once you have ruled these out — check what
-the standard actually guarantees about the value being printed before
-reporting anything upstream.
-
-Ready-made config:
-
-```bash
-python Fuzz4All/fuzz.py --config config/cpp_huf_saem_bughunt_10k.yaml main_with_config \
-    --folder outputs/huf_saem_bughunt \
+python Fuzz4All/fuzz.py --config <config.yaml> main_with_config \
+    --folder outputs/<run_name> \
     --batch_size 5 \
     --model_name ollama/deepseek-coder-v2 \
     --target g++
 ```
 
-The oracle costs roughly 8 compiles and 5 program runs per input, so this arm
-generates far fewer inputs per hour than the coverage ablation arms — don't mix
-its throughput numbers into the coverage comparison.
+- **No `huf_saem:` block:** a config without one runs as vanilla Fuzz4All.
+- **`fuzzing.diverse_generation`:** replaces Fuzz4All's generation loop (section 5.1).
+- **`huf_saem.phase2`:** turns on seeds plus mutation (section 5.2).
+- **`oracle:`:** turns on differential testing (section 5.3).
 
-### Mining corpora you already have
+Outputs in `<folder>`:
+- `N.fuzz`: generated programs, in order. Programs can start with `// huf-options: ...`.
+- `log.txt`, `log_generation.txt`, `log_validation.txt`
+- `phase2_provenance.jsonl`: one entry per output: seed or mutant, operator, parent,
+  root seed, similarity to the parent, validation result.
+- `phase2_stats.json`
+- `phase2_rejected.jsonl`
+- `bugs_found/<kind>/<hash>/`: oracle findings.
 
-Every run under `outputs/` was validated with the old compile-only oracle, so
-no one has ever looked for a wrong-code bug in those programs. Re-check them
-without re-fuzzing:
+Configs used by the final experiment (templates; per-run copies are generated):
 
-```bash
-python tools/run_oracle.py outputs/huf_saem_1phase_run2 \
-    --opt-levels -O0 -O1 -O2 -O3 -j 6
+| Config | Stage |
+|---|---|
+| `config/cpp_step0_breadth_diverse.yaml` | step 0 + breadth: 1,500 plain programs, diverse generation, everything else off |
+| `config/cpp_step5_control_extra_diverse.yaml` | the control arm's extra plain programs (deduplicated against the 1,500) |
+| `config/cpp_first_time_v2_hufsaem.yaml` | HUF-SAEM arm: seed set incl. targeted seeds, Phase 2 mutation, option hints, oracle |
+| `config/cpp_first_time_v2_control.yaml` | control arm: identical, except plain extras instead of targeted seeds and no option hints |
+
+---
+
+## 3. Running the whole pipeline (final-experiment driver)
+
+One **run file** describes one complete run. These are
+`config/final_experiment/run_{1..5}.yaml`:
+
+```yaml
+run: 2
+output_dir: final_experiment_2
+seeds:
+  step0_breadth: 20261416     # diverse_generation.seed for step 0 + breadth
+  control_extra: 20261417     # diverse_generation.seed for the control extras
+  target_seed_base: 2000000   # added to DeepSeek sampling seeds in step 4
+  phase2_rng: 2               # huf_saem.phase2.rng_seed, both arms
+budget: {num_inputs: 10000, total_hours: 48}   # stop at 10k inputs; hours = safety cap
+step0_breadth: {num_programs: 1500, num_step0: 500}
+control_extras: auto          # = number of accepted targeted seeds
+templates: {step0_breadth: ..., control_extra: ..., hufsaem: ..., control: ...}
 ```
 
-This checks one compiler against itself across `-O` levels, so every candidate
-belongs to that compiler. Adding `--compilers g++ clang++` also catches g++ bugs that are
-present at every `-O` level (e.g. in the C++ front end), but it doubles the cost,
-adds noise from implementation-defined behaviour, and a divergence no longer
-says which compiler is wrong — triage those by hand before reporting.
+To make a new run, copy a run file and change `run`, `output_dir` and the seeds.
+`experiments/final/materialize.py` turns the run file into the four stage configs in
+`<output_dir>/configs/`. Edit the run file, not the generated configs.
 
-Run this on the Linux EC2 host: on macOS `g++` is Apple Clang.
+Start a run. A run takes about 45 h, so use tmux:
 
-The run directory is never modified; artefacts go to `--out`
-(default `outputs/oracle_findings`). Exit status is 1 when something was found.
+```bash
+tmux new -s final 'bash experiments/final/run_one.sh config/final_experiment/run_6.yaml 2>&1 | tee run6.log'
+```
+
+`run_one.sh` runs these stages and stops with `RUN k FAILED: <stage>` at the first
+error:
+
+| Stage | What | Time |
+|---|---|---|
+| 1 | step 0 + breadth: generate 1,500 programs; 0–499 = step 0, 500–1499 = breadth | ~3 h |
+| 2 | step-0 coverage (`collect.sh`) | ~10 min |
+| 3 | steps 1–4: targets, GPT-4o hints (plain, then option-aware), DeepSeek targeted seeds | ~1 h |
+| 4 | control extras: as many plain programs as there are accepted targeted seeds | ~1 h |
+| 5 | seed sets: 1,500 shared + N arm-specific, per arm | seconds |
+| 6 | HUF-SAEM arm, then control arm (one at a time: one GPU, each arm has its own time axis) | ~15 h + ~17.5 h |
+| 7 | coverage curves (own options) + plain `-O2` coverage, per arm | ~7 h |
+| 8 | `results.txt`: coverage, match.pd rules, coverage per GCC area, oracle report counts | seconds |
+
+- **Resume:** if a run fails after stage 4, restart it from the seed sets with
+  `START_STAGE=5 bash experiments/final/run_one.sh <run file>`. Without
+  `START_STAGE`, the script refuses to run if `<output_dir>/arms` already exists.
+- **Chaining runs:** `experiments/final/run_all.sh` and `resume_all.sh` show how runs
+  were run back to back. Don't edit a driver script while it is running: bash reads
+  it lazily.
+
+Output layout of `final_experiment_k/`:
+- `configs/`: `run.yaml`, the generated stage configs, `code_commit.txt`
+- `step0_breadth/{corpus_1500,step0,breadth}`
+- `steps1_4/`: targets, hints, `target_seeds/`
+- `control_extras/corpus`
+- `seed_sets/seeds_{hufsaem,control}`
+- `arms/{hufsaem,control}`: the fuzzing outputs
+- `coverage/{arm}_curve.csv`, `{arm}_gcc.info`, `{arm}_O2_gcc.info`
+- `logs/`, including `arm_times.txt`
+- `results.txt`
+
+---
+
+## 4. Running the steps by hand
+
+These are the same commands `run_one.sh` runs, shown with run-folder paths (`$F`).
+`INFO` is the step-0 coverage file.
+
+**Step 0 + breadth.** Generate the plain programs, then measure step-0 coverage:
+
+```bash
+python Fuzz4All/fuzz.py --config config/cpp_step0_breadth_diverse.yaml main_with_config \
+    --folder $F/step0_breadth/corpus_1500 --batch_size 5 \
+    --model_name ollama/deepseek-coder-v2 --target g++
+# first 500 = step 0 (symlinked into $F/step0_breadth/step0), the rest = breadth
+bash experiments/gap_analysis/collect.sh $F/step0_breadth/step0 my_step0
+#   -> experiments/gap_analysis/cov_my_step0_gcc.info   (= INFO)
+```
+
+**Step 1: targets** from the step-0 coverage:
+
+```bash
+python -m Fuzz4All.huf_saem.phase1_matchpd_targets  --info $INFO --out $D/matchpd_targets.jsonl
+python -m Fuzz4All.huf_saem.phase1_function_targets --info $INFO --out $D/function_targets.jsonl
+python -m Fuzz4All.huf_saem.phase1_function_targets --info $INFO --out $D/gated_targets.jsonl --kinds gated
+```
+
+**Steps 2–3: hints.** GPT-4o proposes the hints and the instrumented GCC validates
+them. Answers are cached, so a re-run costs nothing.
+
+```bash
+H="python -m Fuzz4All.huf_saem.phase1_target_hints"
+$H --targets $D/matchpd_targets.jsonl  --out $D/matchpd_hints.jsonl
+$H --targets $D/matchpd_targets.jsonl  --out $D/matchpd_hints_opt.jsonl  --option-aware --only-failed $D/matchpd_hints.jsonl
+$H --targets $D/function_targets.jsonl --out $D/function_hints.jsonl
+$H --targets $D/function_targets.jsonl --out $D/function_hints_opt.jsonl --option-aware --only-failed $D/function_hints.jsonl
+$H --targets $D/gated_targets.jsonl    --out $D/gated_hints_opt.jsonl    --option-aware
+```
+
+The `--option-aware` pass asks GPT-4o for GCC options as well. It runs only on the
+targets the plain pass could not trigger (`--only-failed`); gated targets always use
+it.
+
+**Step 4: targeted seeds.** A seed is kept only if it compiles, runs (exit 0, at most
+5 s, prints output) and still hits its target.
+
+```bash
+python experiments/phase1_targets/build_target_seeds.py \
+    --targets $D/matchpd_targets.jsonl $D/function_targets.jsonl $D/gated_targets.jsonl \
+    --hints $D/matchpd_hints.jsonl $D/matchpd_hints_opt.jsonl $D/function_hints.jsonl \
+            $D/function_hints_opt.jsonl $D/gated_hints_opt.jsonl \
+    --out $D/target_seeds --combined /tmp/unused --seed-base 0
+```
+
+**Seed sets.** These are 1,500 shared seeds plus N arm-specific ones, written as
+symlinks with a `manifest.jsonl` that Phase 2 reads in order. Byte-identical targeted
+seeds are skipped.
+
+```bash
+python experiments/first_time/build_seed_sets.py --run-dir $F
+```
+
+**Arms.** Point `huf_saem.phase2.seed_manifest` / `seed_dir` at the seed sets (and,
+for HUF-SAEM, `option_pool_hints` at the `*_hints_opt.jsonl` files), then run the
+fuzzing command with each arm config.
+
+---
+
+## 5. Configuration reference
+
+### 5.1 `fuzzing.diverse_generation` (step 0, control extras)
+
+```yaml
+fuzzing:
+  no_input_prompt: true          # prompt = separator + input_hint only (no documentation); required for Ollama
+  diverse_generation:
+    enabled: true
+    seed: 20261216               # RNG for focus rotation and strategy choice
+    strategy_weights: {fresh: 0.6, directed: 0.25, combine: 0.15}
+    min_pool: 5                  # directed/combine start once this many programs are accepted
+    max_retries: 3               # regenerate a near-duplicate up to this many times
+    near_dup_threshold: 0.8      # 5-gram Jaccard on identifier/literal-normalised tokens
+    temperature: 1.0
+    num_predict: 1024
+    dedup_preload: [path/to/corpus]   # also reject duplicates of programs in these folders
+```
+
+Every prompt asks for a deterministic, UB-free program of at most about 80 lines that
+prints its results. It also rotates a language-level focus: data structures ×
+control flow × C++ features. GCC internals are never mentioned.
+(`Fuzz4All/huf_saem/diverse_generation.py`)
+
+### 5.2 `huf_saem.phase2`: seeds, mutation, options (step 5)
+
+```yaml
+huf_saem:
+  phase2:
+    enabled: true
+    mode: regression_seeds       # seeds first, then LLM mutation (name is historical)
+    seed_manifest: <seed set>/manifest.jsonl
+    seed_dir: <seed set>/seeds
+    seed_order: manifest         # run seeds in manifest order (default: shuffle)
+    seed_classes: [run, compile]
+    max_seed_bytes: 1000000
+    mutate_ratio: 1.0            # after the seeds: share of outputs that are mutants
+    parent_mutant_ratio: 0.5     # parent = earlier compiling mutant (vs a seed)
+    operators: [retype, deepen, loops, merge, compute]
+    max_similarity: 0.9          # drop mutants this similar to their parent ...
+    retry_near_copies: true      # ... and retry once
+    dedupe: true
+    prompt_version: 2
+    vary_sampling_seed: true
+    rng_seed: 0
+    log_rejected: true           # -> phase2_rejected.jsonl
+    option_mutation_ratio: 0.3   # share of mutants that also get mutated GCC options
+    max_options: 6
+    option_pool_hints: [...]     # HUF-SAEM: *_hints_opt.jsonl (control: [])
+    option_pool_extra: []        # extra options for the pool
+```
+
+**Option pool.** It is built from three sources, each option weighted by how often it
+occurs:
+- a base list: `-O1`, `-O3`, `-Os`, `-Og`, `-funroll-loops`, `-march=x86-64-v3`,
+  `-mavx2`, `-g`, …
+- the options the seeds carry
+- for HUF-SAEM only, the options validated hints needed
+
+Options must pass the allowlist in `Fuzz4All/huf_saem/options.py`. That means no
+dump, plugin or output options and no `-std`. They must also produce binaries this
+host can run.
+
+**`// huf-options:` header.** A program's options are stored in its first line, for
+example `// huf-options: -O3 -floop-nest-optimize`. Every stage reads that header:
+validation, the oracle, coverage replay and the Phase 1 checks. So the options stay
+with the program through copies and symlinks.
+
+### 5.3 Bug oracle
+
+**Crash detection is always on.** The compiler's own output is scanned for an
+internal compiler error, a signal death, or a compile hang, regardless of exit status
+(GCC exits 1 on a typical ICE, the same status as a syntax error). Hits are logged as
+`has potential error!` in `log.txt`. This never changes what is generated.
+
+**Differential execution is opt-in** via an `oracle:` block. This is the
+final-experiment setting:
+
+```yaml
+oracle:
+  enabled: true
+  mode: differential          # or compile_only for crash detection alone
+  compilers: [gcc14-g++]      # add clang++ for an independent reference (2x cost)
+  opt_levels: ["-O0", "-O1", "-O2", "-O3"]
+  std: c++23
+  extra_flags: ["-w"]
+  compile_timeout: 30
+  hang_threshold: 20
+  run_timeout: 5
+  mem_limit_mb: 2048
+  sanitize: true              # discard divergences caused by UB in the program
+  sanitize_timeout: 20
+  cross_compiler_reject_is_bug: false
+  jobs: 4
+  bug_dir: null               # defaults to <output_folder>/bugs_found
+```
+
+Each program is compiled under every (compiler, -O level) pair, using the program's
+own `huf-options` too. Every binary is run against a **fixed deterministic input
+stream**, and stdout and exit status are compared. With stdin closed,
+`int n; std::cin >> n;` would leave `n` holding stack garbage that differs per `-O`
+level, so real input matters.
+
+A divergence must survive three gates before it is reported:
+
+1. **Determinism.** The reference binary is run twice, and a program that prints an
+   address or a timestamp is dropped. Programs are built `-fPIE -pie` so that ASLR
+   moves addresses between runs and the gate can see them.
+2. **UB.** The program is rebuilt with ASan+UBSan at `-O1` and run. If the sanitizers
+   complain, the divergence is the program's fault.
+3. **Uninitialised reads.** The program is built with
+   `-ftrivial-auto-var-init=zero` and with `=pattern`. A behaviour change means it
+   read an uninitialised local. This needs GCC 12+.
+
+Findings land in `<bug_dir>/<kind>/<hash>/` as `program.cpp`, `report.txt` and
+`report.json`. Kinds: `ice`, `compiler_signal`, `compile_hang`, `wrong_code`,
+`hang_divergence`, `reject_divergence`.
+
+The oracle costs roughly 8 compiles and 5 program runs per input.
+
+**Install the sanitizer runtimes.** GCC ships the `-fsanitize` flags but not the
+runtime libraries. Without them the sanitizer build dies at load time
+(`libasan.so.N` not found). The gate reads that as "no UB", so every divergence gets
+reported. `libasan8` is the runtime for `gcc14-g++`.
+
+**Known gaps, from the final-experiment triage** (`final_experiment_summary/triage/SUMMARY.txt`).
+The 5 runs produced 138 reports. 2 were GCC bugs; the rest got past the gates because:
+
+| Gap | Fix (proposed, not yet implemented) |
+|---|---|
+| float→int overflow is not in GCC's `-fsanitize=undefined` (largest class) | add `-fsanitize=float-cast-overflow` |
+| the UB gate runs only at `-O1`; there an out-of-bounds loop can hang, and a timeout counts as "no UB" | also run at `-O0`; treat a timeout as inconclusive |
+| pointer subtraction between different objects (result = stack layout) | `-fsanitize=pointer-subtract` with `ASAN_OPTIONS=detect_invalid_pointer_pairs=2` |
+| `printf` type mismatches, returning local addresses, uninitialised members | reject on `-Wformat` / `-Wreturn-local-addr` / `-Wuninitialized` |
+| timing output, `std::random_device`, `%p`: stable across two runs, but nondeterministic | static filter for these sources |
+| member read before construction (`a(b)` with `b` declared later) | also run the auto-var-init gate at `-O0` |
+
+**Conforming divergences no gate can catch.** These have to be recognised during
+triage:
+- **Unspecified return magnitudes:** `strcmp` and `memcmp` return -15 at `-O0` but -1
+  once folded.
+- **libm vs compile-time MPFR folding:** `tanf`, `expl` and similar differ by about
+  1 ulp.
+- **Ordering:** unordered-container iteration order and `std::sort` stability.
+- **`__builtin_object_size`:** returns "unknown" at `-O0` and an exact size once
+  inlined.
+
+**Re-checking an existing corpus without re-fuzzing:**
+
+```bash
+python tools/run_oracle.py outputs/<run> --opt-levels -O0 -O1 -O2 -O3 -j 6
+```
+
+- **Defaults:** the tool defaults to `gcc14-g++`.
+- **Output:** artefacts go to `--out` (default `outputs/oracle_findings`). The run
+  directory is never modified.
+- **Exit status:** 1 when something was found.
+- **Cross-compiler mode:** `--compilers g++ clang++` also catches bugs that are
+  present at every `-O` level. It doubles the cost, and a divergence then no longer
+  says which compiler is wrong.
+
+---
+
+## 6. Measuring coverage
+
+All coverage numbers use the instrumented GCC (`cc1plus` + driver, 1,123,441 lines),
+`-std=c++23 -O2 -c`, plus each program's own `huf-options`.
+
+```bash
+# final coverage of a corpus -> experiments/gap_analysis/cov_<label>_gcc.info
+bash experiments/gap_analysis/collect.sh <corpus_dir> <label>
+COLLECT_IGNORE_OPTIONS=1 bash experiments/gap_analysis/collect.sh <corpus_dir> <label>_O2   # every program at plain -O2
+
+# coverage curve (vs #inputs and vs time, replayed from a saved corpus)
+bash experiments/final/coverage_curve.sh <corpus_dir> <out_prefix> <t0_epoch> [checkpoints...]
+#   -> <out_prefix>_curve.csv, <out_prefix>_gcc.info, <out_prefix>_compile.txt
+```
+
+- **One measurement at a time.** Both scripts reset the build tree's `.gcda`
+  counters.
+- **Curves:** inputs are replayed in generation order, with cumulative counters
+  captured at each checkpoint. Time comes from file mtimes relative to the arm's
+  start (`logs/arm_times.txt`).
+- **Per-run reports:** `experiments/final/summarize_run.sh <run dir>` writes
+  `results.txt`. It covers match.pd rules applied (out of 788) and coverage per GCC
+  area: match.pd, x86 backend, RTL, C++ front end, the vectorizer, and the option-gated
+  areas such as OpenMP, the sanitizers, LTO and Graphite.
+
+---
+
+## 7. Combining runs and triaging reports
+
+```bash
+python experiments/final/combine_runs.py [--runs 1 2 3 4 5] --out final_experiment_summary
+python experiments/final/triage.py [--runs 2 3 4 5] [--jobs 6]
+```
+
+**`combine_runs.py`** uses only finished runs. It writes:
+- `per_run.csv`
+- `summary.txt`: median [min–max], difference, Vargha–Delaney A12, and the exact
+  Mann–Whitney p (permutation test; exact with ties too)
+- `coverage_vs_inputs.png` and `coverage_vs_time.png`: median with a min–max band
+
+**`triage.py`** re-checks every oracle report:
+- reproduction at `-O0` to `-O3`, plus 3 reruns
+- ASan+UBSan+float-cast-overflow at `-O0` and `-O2`, and `_GLIBCXX_DEBUG`
+- "latitude" flags: `-fwrapv`, `-fno-strict-aliasing`, `-fno-builtin`, …
+- comparison with clang
+- the oracle's own `-O1` sanitizer setting
+
+It writes `final_experiment_summary/triage/triage.jsonl` and `triage_table.txt`. Anything it cannot
+explain must be read by hand.
+
+Caveat: its `_GLIBCXX_DEBUG` column flags any stderr line containing "error". A crash
+such as `std::system_error` therefore shows up as a sanitizer hit, so check those by
+hand.
+
+**Confirmed bugs.** Reduced reproducers and Bugzilla drafts are in
+`final_experiment_summary/triage/{sccp_bug,graphite_bug}/`.
+
+---
+
+## 8. Other phases (not part of the evaluated configuration)
+
+These are still in the code and can be turned on in the `huf_saem:` block of a config
+copied from `config/cpp_huf_saem.yaml`, where everything is off. The older configs
+(`cpp_huf_saem_1phase_enabled.yaml`, `cpp_huf_saem_4phases_enabled.yaml`,
+`cpp_huf_saem_phase2_regression_10k.yaml`, …) reproduce the earlier experiments.
+
+```yaml
+huf_saem:
+  phase1:
+    enabled: true          # original mode: tree-sitter scan -> constraints injected into the autoprompt
+    source_dir: /home/ec2-user/gcc/gcc
+  phase2:
+    enabled: true
+    mode: bug_report_mutators   # default when `mode` is absent: regex mutators synthesised from bug reports
+  phase3:
+    enabled: true          # cloze-masked seed preservation with evolutionary islands (ChromaDB)
+    cloze_threshold: 0.30
+  phase4:
+    enabled: true          # gcov-driven constraint solving for reached-but-never-taken branches
+    solver_interval: 100
+```
+
+- **Phase 1, original mode.** In our experiments it narrowed coverage. That led to the
+  targeting redesign (steps 1–4), which is what the final experiment uses.
+- **Phase 2 with GCC regression tests as seeds.** This uses `g++.dg` `pr*.C` and
+  `torture/`. It needs the GCC source clone from setup step 5 and takes about 1 h on
+  8 cores:
+  ```bash
+  python experiments/phase2_regression_seeds/extract_seeds.py -j 8
+  # -> experiments/phase2_regression_seeds/{manifest.jsonl, seeds/, SUMMARY.txt}
+  ```
+  Then set `seed_manifest` / `seed_dir` to that folder. Seeds that already crash or
+  miscompile the screening compiler are excluded by default (`exclude_known_bugs`).
+  The final experiment deliberately uses no regression tests: it assumes a first-ever
+  run.
+- **Extra dependencies.** Phases 2 (GitHub ingestion) and 3 need
+  `GITHUB_TOKEN=ghp_...` (optional), `chromadb` and `sentence-transformers` (all in
+  `requirements.txt`).
+- **Vanilla Fuzz4All.** Any config without a `huf_saem:` block (or with every phase
+  `enabled: false`, as in `config/cpp_huf_saem.yaml`) runs as vanilla Fuzz4All.
